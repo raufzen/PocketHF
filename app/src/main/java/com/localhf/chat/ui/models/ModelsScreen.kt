@@ -130,7 +130,7 @@ fun ModelsScreen(
                 item {
                     SectionHeader("Downloads")
                 }
-                items(activeDownloads, key = { it.modelId }) { task ->
+                items(activeDownloads, key = { "dl_${it.modelId}" }) { task ->
                     DownloadProgressCard(
                         task = task,
                         onPause = { viewModel.pauseDownload(task.modelId) },
@@ -145,7 +145,7 @@ fun ModelsScreen(
                 item {
                     SectionHeader("Downloaded on Device (${localModels.size})")
                 }
-                items(localModels, key = { it.modelId }) { model ->
+                items(localModels, key = { "local_${it.modelId}" }) { model ->
                     val isActive = activeModel?.modelId == model.modelId
                     LocalModelCard(
                         model = model,
@@ -166,7 +166,7 @@ fun ModelsScreen(
             item {
                 SectionHeader("Recommended Starter Models (Free & Offline)")
             }
-            items(viewModel.starterModels, key = { it.id }) { starter ->
+            items(viewModel.starterModels, key = { "starter_${it.id}" }) { starter ->
                 val downloaded = localMap[starter.id]
                 val downloadTask = downloads[starter.id]
                 StarterModelCard(
@@ -239,7 +239,7 @@ fun ModelsScreen(
                     )
                 }
             } else if (searchResults.isNotEmpty()) {
-                items(searchResults, key = { it.id }) { repo ->
+                items(searchResults, key = { "repo_${it.id}" }) { repo ->
                     HfRepoResultCard(
                         repo = repo,
                         onClick = { viewModel.openRepoFiles(repo) }
@@ -287,7 +287,7 @@ fun ModelsScreen(
                         modifier = Modifier.height(340.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(repoFiles, key = { it.rfilename }) { file ->
+                        items(repoFiles, key = { "file_${it.rfilename}" }) { file ->
                             val modelId = HfModelUtils.buildModelId(repo.id, file.rfilename)
                             val alreadyDownloaded = localMap.containsKey(modelId)
                             Card(

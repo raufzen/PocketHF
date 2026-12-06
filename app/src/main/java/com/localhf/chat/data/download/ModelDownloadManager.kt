@@ -280,7 +280,11 @@ class ModelDownloadManager(
     }
 
     private fun ensureForegroundServiceRunning() {
-        val intent = Intent(context, ModelDownloadService::class.java)
-        ContextCompat.startForegroundService(context, intent)
+        try {
+            val intent = Intent(context, ModelDownloadService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        } catch (_: Throwable) {
+            // OEM background/FGS restriction: in-process coroutine download still proceeds while app is active
+        }
     }
 }

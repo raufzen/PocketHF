@@ -149,7 +149,7 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(8.dp)
                 ) {
-                    items(conversations, key = { it.id }) { conv ->
+                    items(conversations, key = { "conv_${it.id}" }) { conv ->
                         NavigationDrawerItem(
                             label = {
                                 Text(
@@ -262,7 +262,7 @@ fun ChatScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(messages, key = { it.id }) { msg ->
+                        items(messages, key = { "msg_${it.id}" }) { msg ->
                             val isLastAssistant = msg.role == "assistant" && msg.id == messages.lastOrNull()?.id
                             MessageBubble(
                                 message = msg,
