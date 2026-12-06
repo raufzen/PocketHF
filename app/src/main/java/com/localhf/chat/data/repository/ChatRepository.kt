@@ -84,6 +84,16 @@ class ChatRepository(
         conversationDao.deleteById(id)
     }
 
+    suspend fun clearAllConversations() {
+        syncedConversationId = null
+        val all = db.conversationDao().observeAll().first()
+        all.forEach { conversationDao.deleteById(it.id) }
+        conversationDao.insert(ConversationEntity(title = "New Chat"))
+    }
+
+    suspend fun getMessagesSnapshot(conversationId: Long): List<MessageEntity> =
+        messageDao.getByConversation(conversationId)
+
     suspend fun syncLocalModelsFromDisk(): Int = downloadManager.syncLocalModelsFromDisk()
 
     suspend fun restoreSavedActiveModelIfAvailable() {

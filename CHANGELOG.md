@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.6
+- **AntiGem-Inspired UI & Theme Gallery**: Added 6 built-in AntiGem palettes (`Discord Slate`, `Amber Night`, `Midnight Aurora`, `Emerald Night`, `Porcelain`, `Breeze Sky`) with live preview cards, Light/Dark/Auto mode switcher, and chat text scaling.
+- **AntiGem Floating Composer Bar**: Redesigned the chat input pill with `+` attachment & quick-action sheet, signature 4-bar waveform button, mic dictation, and rounded send/stop button.
+- **Hands-Free Voice Call Mode**: Tap the waveform button to open a full-screen voice conversation loop (speak -> AI answer -> auto TTS playback).
+- **Slash Commands (`/`) & Thinking Blocks**: Type `/` for quick prompt templates & shortcuts; `<think>...</think>` reasoning automatically collapses into an expandable pill; code blocks feature syntax highlighting.
+- **Grouped Settings & In-App Changelog**: Organized Settings into AntiGem-style rounded icon rows with clean sub-pages, chat export, and built-in changelog viewer.
+
 ## v1.0.5
 - **Zero Hardcoded Cloud Models**: Removed all hardcoded Gemini text, image, and TTS model defaults. All cloud models (including image & TTS models) now load exclusively and dynamically from the user's API key.
 - **Clean Offline TTS Default**: Without a Gemini or ElevenLabs API key, Voice/TTS runs directly on the phone's built-in Offline Android TTS; adding a Gemini API key automatically unlocks any TTS models returned by that key.

@@ -116,6 +116,23 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         settingsStore.setElevenLabsConfig(apiKey, voiceId)
     }
 
+    fun setThemeMode(mode: String) = viewModelScope.launch {
+        settingsStore.setThemeMode(mode)
+    }
+
+    fun selectTheme(id: String, isDark: Boolean) = viewModelScope.launch {
+        settingsStore.setThemeSelection(id, isDark)
+    }
+
+    fun setChatFontScale(scale: Float) = viewModelScope.launch {
+        settingsStore.setChatFontScale(scale)
+    }
+
+    fun clearAllChats() = viewModelScope.launch {
+        repository.clearAllConversations()
+        _geminiFeedback.value = "All chat history cleared"
+    }
+
     fun addGeminiKeyAndFetchModels(apiKey: String) {
         val trimmed = apiKey.trim()
         if (trimmed.isEmpty()) return

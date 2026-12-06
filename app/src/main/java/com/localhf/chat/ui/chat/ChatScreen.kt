@@ -13,8 +13,22 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,32 +54,42 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,9 +113,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,13 +126,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -114,6 +147,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.LocalModelEntity
@@ -121,6 +156,8 @@ import com.localhf.chat.data.local.MessageEntity
 import com.localhf.chat.data.model.HfModelUtils
 import com.localhf.chat.data.remote.GeminiCapability
 import com.localhf.chat.data.remote.GeminiModelInfo
+import com.localhf.chat.ui.theme.LocalPocketColors
+import com.localhf.chat.ui.theme.PocketColors
 import com.localhf.llama.EngineState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -128,6 +165,23 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
+
+private data class SlashCommandItem(
+    val command: String,
+    val description: String,
+    val template: String? = null
+)
+
+private val SLASH_COMMANDS = listOf(
+    SlashCommandItem("/new", "Start a new conversation"),
+    SlashCommandItem("/summarize", "Summarize text in bullet points", "Summarize the following clearly in bullet points:\n"),
+    SlashCommandItem("/code", "Write clean production code", "Write clean, well-structured code for:\n"),
+    SlashCommandItem("/explain", "Explain a topic step by step", "Explain this step-by-step in simple terms:\n"),
+    SlashCommandItem("/translate", "Translate to English / Hinglish", "Translate this naturally into English and Hinglish:\n"),
+    SlashCommandItem("/export", "Copy full chat as Markdown"),
+    SlashCommandItem("/models", "Open Hugging Face Models"),
+    SlashCommandItem("/settings", "Open Settings & Themes")
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -151,18 +205,29 @@ fun ChatScreen(
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val quotaPrompt by viewModel.quotaExhaustedPrompt.collectAsStateWithLifecycle()
 
+    val pColors = LocalPocketColors.current
     val context = LocalContext.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
+
     var showModelPicker by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var showVoiceCall by remember { mutableStateOf(false) }
 
     val usingGemini = settings.activeProvider == AiProvider.GEMINI && settings.geminiApiKeys.isNotEmpty()
     val isModelReady = usingGemini || activeModel != null
     val isGenerating = isCloudGenerating || engineState is EngineState.Generating || engineState is EngineState.ProcessingPrompt
     val isLoadingModel = !usingGemini && engineState is EngineState.LoadingModel
+
+    val showJumpToBottom by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            messages.size > 3 && lastVisible < messages.lastIndex
+        }
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -173,8 +238,12 @@ fun ChatScreen(
                 ?.firstOrNull()
                 ?.trim()
             if (!spoken.isNullOrEmpty()) {
-                val updated = if (inputText.isBlank()) spoken else "${inputText.trimEnd()} $spoken"
-                viewModel.updateInput(updated)
+                if (showVoiceCall) {
+                    viewModel.sendMessage(spoken)
+                } else {
+                    val updated = if (inputText.isBlank()) spoken else "${inputText.trimEnd()} $spoken"
+                    viewModel.updateInput(updated)
+                }
             }
         }
     }
@@ -184,6 +253,20 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.attachImage(uri)
+        }
+    }
+
+    fun triggerVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to PocketHF…")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: Throwable) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Voice input is unavailable on this device")
+            }
         }
     }
 
@@ -203,7 +286,10 @@ fun ChatScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
+            ModalDrawerSheet(
+                modifier = Modifier.width(300.dp),
+                drawerContainerColor = pColors.surface
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -225,7 +311,7 @@ fun ChatScreen(
                         Icon(Icons.Default.Add, contentDescription = "New Chat")
                     }
                 }
-                HorizontalDivider()
+                HorizontalDivider(color = pColors.border)
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(8.dp)
@@ -267,37 +353,34 @@ fun ChatScreen(
     ) {
         Scaffold(
             contentWindowInsets = WindowInsets(0),
+            containerColor = pColors.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = pColors.background),
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(Icons.Default.Menu, contentDescription = "Chats")
                         }
                     },
                     title = {
-                        Column(
-                            modifier = Modifier.clickable { showModelPicker = true }
+                        Surface(
+                            onClick = { showModelPicker = true },
+                            color = pColors.card,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, pColors.border)
                         ) {
-                            Text(
-                                text = when {
-                                    usingGemini -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
-                                    activeModel != null -> activeModel!!.displayName
-                                    else -> "PocketHF"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                val (dotColor, statusText) = when {
-                                    isGenerating -> MaterialTheme.colorScheme.primary to "Generating…"
-                                    usingGemini -> MaterialTheme.colorScheme.secondary to "Cloud • Google Gemini (Tap to switch)"
-                                    engineState is EngineState.ModelReady -> MaterialTheme.colorScheme.tertiary to "Offline • Local AI (Tap to switch)"
-                                    engineState is EngineState.LoadingModel -> MaterialTheme.colorScheme.primary to "Loading ${(engineState as EngineState.LoadingModel).modelName}…"
-                                    engineState is EngineState.Error -> MaterialTheme.colorScheme.error to "Engine error"
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant to "Tap to select Local or Gemini model"
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val (dotColor, statusLabel) = when {
+                                    isGenerating -> pColors.warning to "Generating…"
+                                    usingGemini -> pColors.info to "Gemini"
+                                    engineState is EngineState.ModelReady -> pColors.success to "Offline"
+                                    engineState is EngineState.LoadingModel -> pColors.warning to "Loading…"
+                                    engineState is EngineState.Error -> pColors.danger to "Error"
+                                    else -> pColors.textSecondary to "Select Model"
                                 }
                                 Box(
                                     modifier = Modifier
@@ -305,18 +388,50 @@ fun ChatScreen(
                                         .clip(CircleShape)
                                         .background(dotColor)
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f, fill = false)) {
+                                    Text(
+                                        text = when {
+                                            usingGemini -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
+                                            activeModel != null -> activeModel!!.displayName
+                                            else -> "PocketHF"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = statusLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = pColors.textSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Switch model",
+                                    tint = pColors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     },
                     actions = {
+                        if (messages.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        val md = viewModel.exportConversationMarkdown()
+                                        clipboard.setText(AnnotatedString(md))
+                                        snackbarHostState.showSnackbar("Chat exported to clipboard as Markdown")
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.IosShare, contentDescription = "Export Chat")
+                            }
+                        }
                         IconButton(onClick = { viewModel.createNewConversation() }) {
                             Icon(Icons.Default.Add, contentDescription = "New Chat")
                         }
@@ -327,53 +442,160 @@ fun ChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(pColors.background)
                     .padding(innerPadding)
                     .imePadding()
             ) {
-                if (messages.isEmpty()) {
-                    EmptyChatView(
-                        modifier = Modifier.weight(1f),
-                        activeModel = activeModel,
-                        usingGemini = usingGemini,
-                        activeGeminiModel = settings.activeGeminiModel,
-                        localModelsCount = localModels.size,
-                        isLoadingModel = isLoadingModel,
-                        onOpenModels = onNavigateToModels,
-                        onOpenSettings = onNavigateToSettings,
-                        onOpenModelPicker = { showModelPicker = true },
-                        onPickPrompt = { prompt -> viewModel.sendMessage(prompt) }
-                    )
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(messages, key = { "msg_${it.id}" }) { msg ->
-                            val isLastAssistant = msg.role == "assistant" && msg.id == messages.lastOrNull()?.id
-                            MessageBubble(
-                                message = msg,
-                                isStreaming = isLastAssistant && isGenerating,
-                                isSpeaking = speakingMessageId == msg.id,
-                                canRegenerate = isLastAssistant && !isGenerating && isModelReady,
-                                onToggleSpeak = { viewModel.toggleSpeakMessage(msg.id, msg.content) },
-                                onCopy = {
-                                    clipboard.setText(AnnotatedString(msg.content))
-                                    scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
-                                },
-                                onRegenerate = { viewModel.regenerateLastReply() },
-                                onSaveImage = { path ->
-                                    scope.launch {
-                                        val ok = saveImageToGallery(context, path)
-                                        snackbarHostState.showSnackbar(
-                                            if (ok) "Image saved to Gallery!" else "Failed to save image"
-                                        )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    if (messages.isEmpty()) {
+                        EmptyChatView(
+                            modifier = Modifier.fillMaxSize(),
+                            activeModel = activeModel,
+                            usingGemini = usingGemini,
+                            activeGeminiModel = settings.activeGeminiModel,
+                            localModelsCount = localModels.size,
+                            isLoadingModel = isLoadingModel,
+                            onOpenModels = onNavigateToModels,
+                            onOpenSettings = onNavigateToSettings,
+                            onOpenModelPicker = { showModelPicker = true },
+                            onPickPrompt = { prompt -> viewModel.sendMessage(prompt) }
+                        )
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(messages, key = { "msg_${it.id}" }) { msg ->
+                                val isLastAssistant = msg.role == "assistant" && msg.id == messages.lastOrNull()?.id
+                                MessageBubble(
+                                    message = msg,
+                                    fontScale = settings.chatFontScale,
+                                    isStreaming = isLastAssistant && isGenerating,
+                                    isSpeaking = speakingMessageId == msg.id,
+                                    canRegenerate = isLastAssistant && !isGenerating && isModelReady,
+                                    onToggleSpeak = { viewModel.toggleSpeakMessage(msg.id, msg.content) },
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString(msg.content))
+                                        scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
+                                    },
+                                    onRegenerate = { viewModel.regenerateLastReply() },
+                                    onSaveImage = { path ->
+                                        scope.launch {
+                                            val ok = saveImageToGallery(context, path)
+                                            snackbarHostState.showSnackbar(
+                                                if (ok) "Image saved to Gallery!" else "Failed to save image"
+                                            )
+                                        }
                                     }
+                                )
+                            }
+                        }
+
+                        // AntiGem Floating Jump-to-Bottom / Jump-to-Top pill
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showJumpToBottom,
+                            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 12.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) {
+                                        scope.launch { listState.animateScrollToItem(messages.lastIndex) }
+                                    },
+                                shape = CircleShape,
+                                color = pColors.card,
+                                shadowElevation = 6.dp,
+                                border = BorderStroke(1.dp, pColors.border)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Jump to bottom",
+                                        tint = pColors.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
-                            )
+                            }
+                        }
+                    }
+                }
+
+                // Slash Command Overlay (/)
+                val slashQuery = if (inputText.startsWith("/") && !inputText.contains(" ") && !inputText.contains("\n")) {
+                    inputText.lowercase()
+                } else null
+                val matchingSlash = remember(slashQuery) {
+                    if (slashQuery == null) emptyList()
+                    else SLASH_COMMANDS.filter { it.command.startsWith(slashQuery) }
+                }
+
+                AnimatedVisibility(visible = matchingSlash.isNotEmpty()) {
+                    Surface(
+                        color = pColors.card,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, pColors.border),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                            matchingSlash.forEach { item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            when (item.command) {
+                                                "/new" -> {
+                                                    viewModel.updateInput("")
+                                                    viewModel.createNewConversation()
+                                                }
+                                                "/models" -> {
+                                                    viewModel.updateInput("")
+                                                    onNavigateToModels()
+                                                }
+                                                "/settings" -> {
+                                                    viewModel.updateInput("")
+                                                    onNavigateToSettings()
+                                                }
+                                                "/export" -> {
+                                                    viewModel.updateInput("")
+                                                    scope.launch {
+                                                        val md = viewModel.exportConversationMarkdown()
+                                                        clipboard.setText(AnnotatedString(md))
+                                                        snackbarHostState.showSnackbar("Exported chat as Markdown")
+                                                    }
+                                                }
+                                                else -> viewModel.updateInput(item.template.orEmpty())
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.command,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = pColors.primary,
+                                        fontSize = 13.sp
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = item.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = pColors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -381,8 +603,9 @@ fun ChatScreen(
                 // Attached Image Preview Chip
                 if (attachedImageUri != null) {
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = pColors.card,
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, pColors.info.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                             .fillMaxWidth()
@@ -393,142 +616,107 @@ fun ChatScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.Image,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Default.Image, null, tint = pColors.info, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Image attached for Gemini Vision / Editing",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Text("Image attached for Gemini Vision / Editing", style = MaterialTheme.typography.bodySmall)
                             }
-                            IconButton(
-                                onClick = { viewModel.attachImage(null) },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove image", modifier = Modifier.size(16.dp))
+                            IconButton(onClick = { viewModel.attachImage(null) }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                             }
                         }
                     }
                 }
 
-                // Input bar with Photo Picker + Mic + Send/Stop
-                Surface(
-                    tonalElevation = 3.dp,
+                // AntiGem Floating Pill Composer
+                AntiGemComposerBar(
+                    pColors = pColors,
+                    inputText = inputText,
+                    onInputChange = viewModel::updateInput,
+                    placeholder = when {
+                        usingGemini && settings.activeGeminiModel.contains("image", true) -> "Describe an image or type /…"
+                        usingGemini && settings.activeGeminiModel.contains("tts", true) -> "Type text for Gemini to speak…"
+                        usingGemini -> "Message ${settings.activeGeminiModel.ifBlank { "Gemini" }} or type /…"
+                        activeModel != null -> "Ask anything offline or type /…"
+                        else -> "Tap above to select a model…"
+                    },
+                    enabled = !isLoadingModel,
+                    isGenerating = isGenerating,
+                    canSend = (inputText.isNotBlank() || attachedImageUri != null) && isModelReady && !isLoadingModel,
+                    onPlusClick = { showAttachSheet = true },
+                    onMicClick = { triggerVoiceInput() },
+                    onVoiceCallClick = {
+                        if (!isModelReady) showModelPicker = true
+                        else showVoiceCall = true
+                    },
+                    onSendOrStop = {
+                        if (isGenerating) {
+                            viewModel.stopGeneration()
+                        } else if (!isModelReady) {
+                            showModelPicker = true
+                        } else {
+                            viewModel.sendMessage()
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    if (showAttachSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            containerColor = pColors.card
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Quick Actions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (usingGemini) {
+                    OutlinedButton(
+                        onClick = {
+                            showAttachSheet = false
+                            imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Attach Photo (Vision / Image Edit)")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        showAttachSheet = false
+                        onNavigateToModels()
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        if (usingGemini) {
-                            IconButton(
-                                onClick = {
-                                    imagePickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
-                            ) {
-                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Attach Image")
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = viewModel::updateInput,
-                            modifier = Modifier.weight(1f),
-                            placeholder = {
-                                Text(
-                                    when {
-                                        usingGemini && settings.activeGeminiModel.contains("image", true) ->
-                                            "Describe an image to generate…"
-                                        usingGemini && settings.activeGeminiModel.contains("tts", true) ->
-                                            "Type text for Gemini to speak…"
-                                        usingGemini -> "Message ${settings.activeGeminiModel.ifBlank { "Gemini" }}…"
-                                        activeModel != null -> "Ask anything offline…"
-                                        else -> "Select a Local or Gemini model first"
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            maxLines = 5,
-                            shape = RoundedCornerShape(24.dp),
-                            enabled = !isLoadingModel,
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your message…")
-                                        }
-                                        try {
-                                            speechLauncher.launch(intent)
-                                        } catch (_: Throwable) {
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Voice input is unavailable on this device")
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Icon(Icons.Default.Mic, contentDescription = "Voice Input")
-                                }
-                            }
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        if (isGenerating) {
-                            IconButton(
-                                onClick = { viewModel.stopGeneration() },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.errorContainer)
-                            ) {
-                                Icon(
-                                    Icons.Default.Stop,
-                                    contentDescription = "Stop",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                        } else {
-                            val canSend = (inputText.isNotBlank() || attachedImageUri != null) && isModelReady && !isLoadingModel
-                            IconButton(
-                                onClick = {
-                                    if (!isModelReady) {
-                                        showModelPicker = true
-                                    } else {
-                                        viewModel.sendMessage()
-                                    }
-                                },
-                                enabled = canSend || !isModelReady,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (canSend) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send",
-                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                    Icon(Icons.Default.Download, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Hugging Face Models & Import .gguf")
                 }
+                OutlinedButton(
+                    onClick = {
+                        showAttachSheet = false
+                        onNavigateToSettings()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Settings, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Themes, Gemini Keys & Voice Settings")
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
 
     if (showModelPicker) {
         ModelPickerSheet(
+            pColors = pColors,
             usingGemini = usingGemini,
             activeLocalModel = activeModel,
             localModels = localModels,
@@ -552,6 +740,26 @@ fun ChatScreen(
             onGoToSettings = {
                 showModelPicker = false
                 onNavigateToSettings()
+            }
+        )
+    }
+
+    if (showVoiceCall) {
+        HandsFreeVoiceCallDialog(
+            pColors = pColors,
+            modelTitle = if (usingGemini) settings.activeGeminiModel else (activeModel?.displayName ?: "PocketHF"),
+            isGenerating = isGenerating,
+            isSpeaking = speakingMessageId != null,
+            lastUserMessage = messages.lastOrNull { it.role == "user" }?.content,
+            lastAssistantMessage = messages.lastOrNull { it.role == "assistant" }?.content,
+            onTapSpeak = { triggerVoiceInput() },
+            onStopAudio = {
+                viewModel.stopGeneration()
+                viewModel.stopSpeaking()
+            },
+            onHangUp = {
+                viewModel.stopSpeaking()
+                showVoiceCall = false
             }
         )
     }
@@ -590,9 +798,297 @@ fun ChatScreen(
     }
 }
 
+@Composable
+private fun AntiGemComposerBar(
+    pColors: PocketColors,
+    inputText: String,
+    onInputChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+    isGenerating: Boolean,
+    canSend: Boolean,
+    onPlusClick: () -> Unit,
+    onMicClick: () -> Unit,
+    onVoiceCallClick: () -> Unit,
+    onSendOrStop: () -> Unit
+) {
+    Surface(
+        color = pColors.card,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, pColors.border),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 26.dp, max = 120.dp)
+                    .padding(horizontal = 4.dp)
+            ) {
+                if (inputText.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = pColors.textSecondary,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = inputText,
+                    onValueChange = onInputChange,
+                    enabled = enabled,
+                    textStyle = TextStyle(
+                        color = pColors.onBackground,
+                        fontSize = 15.sp,
+                        lineHeight = 21.sp
+                    ),
+                    cursorBrush = SolidColor(pColors.primary),
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = onPlusClick,
+                        color = pColors.fill,
+                        shape = CircleShape,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Add, contentDescription = "Actions", tint = pColors.onBackground, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    Surface(
+                        onClick = onMicClick,
+                        color = pColors.fill,
+                        shape = CircleShape,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Mic, contentDescription = "Dictate", tint = pColors.onBackground, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // AntiGem Signature 4-Bar Voice Call Button
+                    Surface(
+                        onClick = onVoiceCallClick,
+                        color = pColors.fill,
+                        shape = CircleShape,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            ClaudeWaveformIcon(color = pColors.onBackground)
+                        }
+                    }
+
+                    // Send / Stop Circle Button
+                    Surface(
+                        onClick = onSendOrStop,
+                        color = when {
+                            isGenerating -> pColors.danger
+                            canSend -> pColors.primary
+                            else -> pColors.fill
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isGenerating) Icons.Default.Stop else Icons.Default.ArrowUpward,
+                                contentDescription = if (isGenerating) "Stop" else "Send",
+                                tint = if (isGenerating || canSend) Color.White else pColors.textSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClaudeWaveformIcon(
+    modifier: Modifier = Modifier,
+    color: Color
+) {
+    Canvas(modifier = modifier.size(16.dp)) {
+        val barWidth = 2.2.dp.toPx()
+        val spacing = 1.8.dp.toPx()
+        val heights = listOf(0.35f, 0.75f, 1.0f, 0.5f)
+        val totalWidth = heights.size * barWidth + (heights.size - 1) * spacing
+        val startX = (size.width - totalWidth) / 2f
+        val centerY = size.height / 2f
+
+        heights.forEachIndexed { index, fraction ->
+            val barHeight = size.height * fraction
+            val x = startX + index * (barWidth + spacing)
+            val topY = centerY - barHeight / 2f
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, topY),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HandsFreeVoiceCallDialog(
+    pColors: PocketColors,
+    modelTitle: String,
+    isGenerating: Boolean,
+    isSpeaking: Boolean,
+    lastUserMessage: String?,
+    lastAssistantMessage: String?,
+    onTapSpeak: () -> Unit,
+    onStopAudio: () -> Unit,
+    onHangUp: () -> Unit
+) {
+    val transition = rememberInfiniteTransition(label = "orb")
+    val pulse by transition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
+    Dialog(
+        onDismissRequest = onHangUp,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = pColors.background,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "Voice Call • $modelTitle",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = pColors.onBackground
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = when {
+                            isGenerating -> "Thinking…"
+                            isSpeaking -> "Speaking…"
+                            else -> "Tap microphone to speak"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = pColors.primary
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(160.dp)
+                            .scale(if (isGenerating || isSpeaking) pulse else 1f)
+                            .clip(CircleShape)
+                            .background(pColors.primary.copy(alpha = 0.18f))
+                            .border(2.dp, pColors.primary, CircleShape)
+                            .clickable {
+                                if (isGenerating || isSpeaking) onStopAudio() else onTapSpeak()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isGenerating || isSpeaking) Icons.Default.Stop else Icons.Default.Mic,
+                            contentDescription = "Voice",
+                            tint = pColors.primary,
+                            modifier = Modifier.size(54.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+                    if (!lastUserMessage.isNullOrBlank()) {
+                        Text(
+                            text = "You: $lastUserMessage",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = pColors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (!lastAssistantMessage.isNullOrBlank()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = pColors.card),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = lastAssistantMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = pColors.onBackground,
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = onTapSpeak, enabled = !isGenerating) {
+                        Icon(Icons.Default.Mic, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Speak")
+                    }
+                    Button(
+                        onClick = onHangUp,
+                        colors = ButtonDefaults.buttonColors(containerColor = pColors.danger)
+                    ) {
+                        Icon(Icons.Default.CallEnd, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("End Call")
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModelPickerSheet(
+    pColors: PocketColors,
     usingGemini: Boolean,
     activeLocalModel: LocalModelEntity?,
     localModels: List<LocalModelEntity>,
@@ -609,7 +1105,7 @@ private fun ModelPickerSheet(
     var filterQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<GeminiCapability?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = pColors.card) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -624,7 +1120,7 @@ private fun ModelPickerSheet(
             Text(
                 text = "Switch anytime — your chat history stays synced across models.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = pColors.textSecondary
             )
             Spacer(Modifier.height(10.dp))
 
@@ -636,17 +1132,14 @@ private fun ModelPickerSheet(
                     Text(
                         text = "Offline Local Models (Hugging Face GGUF)",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        color = pColors.success,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
                 if (localModels.isEmpty()) {
                     item {
-                        OutlinedButton(
-                            onClick = onGoToModels,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        OutlinedButton(onClick = onGoToModels, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.Download, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Download or Import Local GGUF Model")
@@ -658,12 +1151,9 @@ private fun ModelPickerSheet(
                         Card(
                             onClick = { onSelectLocal(model) },
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isActive) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
+                                containerColor = if (isActive) pColors.primary.copy(alpha = 0.16f) else pColors.background
                             ),
+                            border = BorderStroke(1.dp, if (isActive) pColors.primary else pColors.border),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -682,15 +1172,11 @@ private fun ModelPickerSheet(
                                     Text(
                                         text = "${model.quantization} • ${HfModelUtils.formatBytes(model.sizeBytes)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = pColors.textSecondary
                                     )
                                 }
                                 if (isActive) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = "Active",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                    Icon(Icons.Default.CheckCircle, "Active", tint = pColors.primary)
                                 }
                             }
                         }
@@ -707,7 +1193,7 @@ private fun ModelPickerSheet(
                         Text(
                             text = "Cloud Models (Google AI Studio / Gemini)",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = pColors.info,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
@@ -723,10 +1209,7 @@ private fun ModelPickerSheet(
 
                 if (!hasGeminiKeys) {
                     item {
-                        OutlinedButton(
-                            onClick = onGoToSettings,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        OutlinedButton(onClick = onGoToSettings, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.Key, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Add Free Google Gemini API Key")
@@ -734,10 +1217,7 @@ private fun ModelPickerSheet(
                     }
                 } else if (geminiModels.isEmpty()) {
                     item {
-                        OutlinedButton(
-                            onClick = onRefreshGemini,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        OutlinedButton(onClick = onRefreshGemini, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.Refresh, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Load Models from Your API Key")
@@ -791,12 +1271,9 @@ private fun ModelPickerSheet(
                         Card(
                             onClick = { onSelectGemini(gModel.id) },
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isActive) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
+                                containerColor = if (isActive) pColors.info.copy(alpha = 0.16f) else pColors.background
                             ),
+                            border = BorderStroke(1.dp, if (isActive) pColors.info else pColors.border),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -818,13 +1295,13 @@ private fun ModelPickerSheet(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Surface(
-                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            color = pColors.primary.copy(alpha = 0.16f),
                                             shape = RoundedCornerShape(6.dp)
                                         ) {
                                             Text(
                                                 text = gModel.capability.badge,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                color = pColors.primary,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
@@ -832,15 +1309,11 @@ private fun ModelPickerSheet(
                                     Text(
                                         text = gModel.id,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = pColors.textSecondary
                                     )
                                 }
                                 if (isActive) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = "Active",
-                                        tint = MaterialTheme.colorScheme.secondary
-                                    )
+                                    Icon(Icons.Default.CheckCircle, "Active", tint = pColors.info)
                                 }
                             }
                         }
@@ -865,6 +1338,7 @@ private fun EmptyChatView(
     onOpenModelPicker: () -> Unit,
     onPickPrompt: (String) -> Unit
 ) {
+    val pColors = LocalPocketColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -872,17 +1346,25 @@ private fun EmptyChatView(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            imageVector = when {
-                usingGemini -> Icons.Default.Cloud
-                activeModel != null -> Icons.Default.WifiOff
-                else -> Icons.Default.AutoAwesome
-            },
-            contentDescription = null,
-            tint = if (usingGemini) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(48.dp)
-        )
-        Spacer(Modifier.height(12.dp))
+        Surface(
+            color = pColors.primary.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.size(68.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = when {
+                        usingGemini -> Icons.Default.Cloud
+                        activeModel != null -> Icons.Default.WifiOff
+                        else -> Icons.Default.AutoAwesome
+                    },
+                    contentDescription = null,
+                    tint = pColors.primary,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         Text(
             text = when {
                 usingGemini -> "Google Gemini Ready"
@@ -902,7 +1384,7 @@ private fun EmptyChatView(
                 else -> "Download or import a Hugging Face GGUF model to run 100% offline, or plug in a free Google AI Studio (Gemini) API key."
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = pColors.textSecondary
         )
         Spacer(Modifier.height(20.dp))
 
@@ -959,6 +1441,7 @@ private fun EmptyChatView(
 @Composable
 private fun MessageBubble(
     message: MessageEntity,
+    fontScale: Float,
     isStreaming: Boolean,
     isSpeaking: Boolean,
     canRegenerate: Boolean,
@@ -967,38 +1450,36 @@ private fun MessageBubble(
     onRegenerate: () -> Unit,
     onSaveImage: (String) -> Unit
 ) {
+    val pColors = LocalPocketColors.current
     val isUser = message.role == "user"
     val bubbleClipboard = LocalClipboardManager.current
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
         Surface(
-            color = if (isUser) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
+            color = if (isUser) pColors.userBubble else pColors.card,
             shape = RoundedCornerShape(
                 topStart = 18.dp,
                 topEnd = 18.dp,
                 bottomStart = if (isUser) 18.dp else 4.dp,
                 bottomEnd = if (isUser) 4.dp else 18.dp
             ),
-            modifier = Modifier.widthIn(max = 328.dp)
+            border = if (isUser) null else BorderStroke(1.dp, pColors.border),
+            modifier = Modifier.widthIn(max = 336.dp)
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 if (!isUser && !message.modelName.isNullOrBlank()) {
                     Text(
                         text = message.modelName,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = pColors.primary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(4.dp))
                 }
 
-                // Render attached or generated image if present
                 message.imagePath?.let { imgPath ->
                     val bitmap = remember(imgPath) {
                         runCatching { BitmapFactory.decodeFile(imgPath) }.getOrNull()
@@ -1014,12 +1495,9 @@ private fun MessageBubble(
                                 .clip(RoundedCornerShape(12.dp))
                         )
                         if (!isUser) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { onSaveImage(imgPath) }) {
-                                    Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.SaveAlt, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Save Image")
                                 }
@@ -1039,15 +1517,16 @@ private fun MessageBubble(
                 if (isUser) {
                     Text(
                         text = displayContent,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        fontSize = (15f * fontScale).sp,
+                        lineHeight = (21f * fontScale).sp,
+                        color = pColors.onBackground
                     )
                 } else {
                     FormattedAssistantMessage(
                         text = displayContent,
-                        onCopyCode = { code ->
-                            bubbleClipboard.setText(AnnotatedString(code))
-                        }
+                        fontScale = fontScale,
+                        pColors = pColors,
+                        onCopyCode = { code -> bubbleClipboard.setText(AnnotatedString(code)) }
                     )
                 }
 
@@ -1061,14 +1540,14 @@ private fun MessageBubble(
                             Text(
                                 text = String.format(Locale.US, "%.1f tok/s", tps),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = pColors.success
                             )
                         }
                         Spacer(Modifier.weight(1f))
                         Icon(
                             imageVector = if (isSpeaking) Icons.Default.StopCircle else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = if (isSpeaking) "Stop speaking" else "Read aloud",
-                            tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = if (isSpeaking) "Stop" else "Listen",
+                            tint = if (isSpeaking) pColors.primary else pColors.textSecondary,
                             modifier = Modifier
                                 .size(18.dp)
                                 .clickable { onToggleSpeak() }
@@ -1076,7 +1555,7 @@ private fun MessageBubble(
                         Icon(
                             imageVector = Icons.Default.ContentCopy,
                             contentDescription = "Copy",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = pColors.textSecondary,
                             modifier = Modifier
                                 .size(16.dp)
                                 .clickable { onCopy() }
@@ -1085,7 +1564,7 @@ private fun MessageBubble(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Regenerate",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = pColors.textSecondary,
                                 modifier = Modifier
                                     .size(16.dp)
                                     .clickable { onRegenerate() }
@@ -1114,9 +1593,7 @@ private suspend fun saveImageToGallery(context: Context, localPath: String): Boo
             val uri: Uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return@withContext false
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(file).use { input ->
-                    input.copyTo(out)
-                }
+                FileInputStream(file).use { input -> input.copyTo(out) }
             }
             true
         }.getOrDefault(false)
@@ -1124,7 +1601,28 @@ private suspend fun saveImageToGallery(context: Context, localPath: String): Boo
 
 private sealed interface MessageSegment {
     data class TextBlock(val text: String) : MessageSegment
+    data class ThinkBlock(val text: String) : MessageSegment
     data class CodeBlock(val language: String, val code: String) : MessageSegment
+}
+
+private fun splitAssistantSegments(raw: String): List<MessageSegment> {
+    val segments = mutableListOf<MessageSegment>()
+    val thinkRegex = Regex("<think>([\\s\\S]*?)(</think>|$)")
+    var cursor = 0
+    for (match in thinkRegex.findAll(raw)) {
+        if (match.range.first > cursor) {
+            segments.addAll(splitCodeBlocks(raw.substring(cursor, match.range.first)))
+        }
+        val thinkContent = match.groupValues[1].trim()
+        if (thinkContent.isNotEmpty()) {
+            segments.add(MessageSegment.ThinkBlock(thinkContent))
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < raw.length) {
+        segments.addAll(splitCodeBlocks(raw.substring(cursor)))
+    }
+    return segments.ifEmpty { listOf(MessageSegment.TextBlock(raw)) }
 }
 
 private fun splitCodeBlocks(raw: String): List<MessageSegment> {
@@ -1162,14 +1660,15 @@ private fun splitCodeBlocks(raw: String): List<MessageSegment> {
     if (inCode && codeBuf.isNotEmpty()) {
         segments.add(MessageSegment.CodeBlock(lang, codeBuf.toString()))
     } else if (textBuf.isNotEmpty()) {
-        segments.add(MessageSegment.TextBlock(textBuf.toString()))
+        val cleaned = textBuf.toString().trim()
+        if (cleaned.isNotEmpty()) segments.add(MessageSegment.TextBlock(cleaned))
     }
-    return segments.ifEmpty { listOf(MessageSegment.TextBlock(raw)) }
+    return segments
 }
 
 @Composable
-private fun buildInlineAnnotated(text: String): AnnotatedString {
-    val codeBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+private fun buildInlineAnnotated(text: String, pColors: PocketColors): AnnotatedString {
+    val codeBg = pColors.fill
     return buildAnnotatedString {
         var idx = 0
         while (idx < text.length) {
@@ -1189,12 +1688,7 @@ private fun buildInlineAnnotated(text: String): AnnotatedString {
                 text[idx] == '`' -> {
                     val end = text.indexOf('`', idx + 1)
                     if (end != -1) {
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = FontFamily.Monospace,
-                                background = codeBg
-                            )
-                        ) {
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
                             append(text.substring(idx + 1, end))
                         }
                         idx = end + 1
@@ -1212,26 +1706,136 @@ private fun buildInlineAnnotated(text: String): AnnotatedString {
     }
 }
 
+private fun highlightCodeSyntax(code: String, pColors: PocketColors): AnnotatedString {
+    val keywords = setOf(
+        "fun", "val", "var", "class", "object", "interface", "return", "if", "else", "for", "while",
+        "when", "import", "package", "def", "from", "async", "await", "try", "catch", "function",
+        "const", "let", "true", "false", "null", "None", "private", "public", "override", "suspend"
+    )
+    return buildAnnotatedString {
+        var i = 0
+        while (i < code.length) {
+            when {
+                code.startsWith("//", i) || code[i] == '#' -> {
+                    val end = code.indexOf('\n', i).let { if (it == -1) code.length else it }
+                    withStyle(SpanStyle(color = pColors.syntaxComment)) {
+                        append(code.substring(i, end))
+                    }
+                    i = end
+                }
+                code[i] == '"' || code[i] == '\'' -> {
+                    val q = code[i]
+                    var end = i + 1
+                    while (end < code.length && code[end] != q && code[end] != '\n') {
+                        if (code[end] == '\\' && end + 1 < code.length) end += 2 else end++
+                    }
+                    if (end < code.length && code[end] == q) end++
+                    withStyle(SpanStyle(color = pColors.syntaxString)) {
+                        append(code.substring(i, end))
+                    }
+                    i = end
+                }
+                code[i].isDigit() -> {
+                    var end = i + 1
+                    while (end < code.length && (code[end].isDigit() || code[end] == '.')) end++
+                    withStyle(SpanStyle(color = pColors.syntaxNumber)) {
+                        append(code.substring(i, end))
+                    }
+                    i = end
+                }
+                code[i].isLetter() || code[i] == '_' -> {
+                    var end = i + 1
+                    while (end < code.length && (code[end].isLetterOrDigit() || code[end] == '_')) end++
+                    val word = code.substring(i, end)
+                    val color = when {
+                        keywords.contains(word) -> pColors.syntaxKeyword
+                        end < code.length && code[end] == '(' -> pColors.syntaxFunction
+                        else -> pColors.codeText
+                    }
+                    withStyle(SpanStyle(color = color)) {
+                        append(word)
+                    }
+                    i = end
+                }
+                else -> {
+                    withStyle(SpanStyle(color = pColors.codeText)) {
+                        append(code[i])
+                    }
+                    i++
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FormattedAssistantMessage(
     text: String,
+    fontScale: Float,
+    pColors: PocketColors,
     onCopyCode: (String) -> Unit
 ) {
-    val segments = remember(text) { splitCodeBlocks(text) }
+    val segments = remember(text) { splitAssistantSegments(text) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         segments.forEach { segment ->
             when (segment) {
+                is MessageSegment.ThinkBlock -> {
+                    var expanded by remember { mutableStateOf(false) }
+                    Surface(
+                        color = pColors.thinkingBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, pColors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = !expanded }
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Psychology, null, tint = pColors.accentAlt, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Thought process",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = pColors.accentAlt
+                                    )
+                                }
+                                Icon(
+                                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = "Toggle thoughts",
+                                    tint = pColors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = expanded) {
+                                Text(
+                                    text = segment.text,
+                                    fontSize = (13f * fontScale).sp,
+                                    color = pColors.textSecondary,
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 is MessageSegment.TextBlock -> {
                     Text(
-                        text = buildInlineAnnotated(segment.text),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = buildInlineAnnotated(segment.text, pColors),
+                        fontSize = (15f * fontScale).sp,
+                        lineHeight = (21f * fontScale).sp,
+                        color = pColors.onBackground
                     )
                 }
                 is MessageSegment.CodeBlock -> {
                     Surface(
-                        color = Color(0xFF0F172A),
+                        color = pColors.codeBg,
                         shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, pColors.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
@@ -1243,12 +1847,12 @@ private fun FormattedAssistantMessage(
                                 Text(
                                     text = segment.language.ifBlank { "code" },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF94A3B8)
+                                    color = pColors.textSecondary
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
                                     contentDescription = "Copy code",
-                                    tint = Color(0xFF94A3B8),
+                                    tint = pColors.textSecondary,
                                     modifier = Modifier
                                         .size(15.dp)
                                         .clickable { onCopyCode(segment.code) }
@@ -1256,12 +1860,11 @@ private fun FormattedAssistantMessage(
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = segment.code,
+                                text = remember(segment.code, pColors) { highlightCodeSyntax(segment.code, pColors) },
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp
+                                    fontSize = (12.5f * fontScale).sp
                                 ),
-                                color = Color(0xFFE2E8F0),
                                 modifier = Modifier.horizontalScroll(rememberScrollState())
                             )
                         }

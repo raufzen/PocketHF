@@ -43,7 +43,11 @@ data class AppSettings(
     val geminiTtsModel: String = "",
     val geminiTtsVoice: String = DEFAULT_GEMINI_TTS_VOICE,
     val elevenLabsApiKey: String = "",
-    val elevenLabsVoiceId: String = DEFAULT_ELEVENLABS_VOICE_ID
+    val elevenLabsVoiceId: String = DEFAULT_ELEVENLABS_VOICE_ID,
+    val themeMode: String = "DARK", // "SYSTEM", "LIGHT", "DARK"
+    val lightThemeId: String = "porcelain",
+    val darkThemeId: String = "discord",
+    val chatFontScale: Float = 1.0f
 ) {
     val activeGeminiApiKey: String?
         get() = geminiApiKeys.getOrNull(activeGeminiKeyIndex) ?: geminiApiKeys.firstOrNull()
@@ -79,6 +83,10 @@ class SettingsDataStore(private val context: Context) {
         val GEMINI_TTS_VOICE = stringPreferencesKey("gemini_tts_voice")
         val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
         val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val LIGHT_THEME_ID = stringPreferencesKey("light_theme_id")
+        val DARK_THEME_ID = stringPreferencesKey("dark_theme_id")
+        val CHAT_FONT_SCALE = floatPreferencesKey("chat_font_scale")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -113,7 +121,11 @@ class SettingsDataStore(private val context: Context) {
             elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY].orEmpty(),
             elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID]
                 ?.ifBlank { AppSettings.DEFAULT_ELEVENLABS_VOICE_ID }
-                ?: AppSettings.DEFAULT_ELEVENLABS_VOICE_ID
+                ?: AppSettings.DEFAULT_ELEVENLABS_VOICE_ID,
+            themeMode = prefs[Keys.THEME_MODE] ?: "DARK",
+            lightThemeId = prefs[Keys.LIGHT_THEME_ID] ?: "porcelain",
+            darkThemeId = prefs[Keys.DARK_THEME_ID] ?: "discord",
+            chatFontScale = prefs[Keys.CHAT_FONT_SCALE] ?: 1.0f
         )
     }
 
@@ -214,5 +226,19 @@ class SettingsDataStore(private val context: Context) {
             it[Keys.ELEVENLABS_API_KEY] = apiKey.trim()
             it[Keys.ELEVENLABS_VOICE_ID] = voiceId.trim().ifEmpty { AppSettings.DEFAULT_ELEVENLABS_VOICE_ID }
         }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode }
+    }
+
+    suspend fun setThemeSelection(id: String, isDark: Boolean) {
+        context.dataStore.edit {
+            if (isDark) it[Keys.DARK_THEME_ID] = id else it[Keys.LIGHT_THEME_ID] = id
+        }
+    }
+
+    suspend fun setChatFontScale(scale: Float) {
+        context.dataStore.edit { it[Keys.CHAT_FONT_SCALE] = scale.coerceIn(0.85f, 1.3f) }
     }
 }

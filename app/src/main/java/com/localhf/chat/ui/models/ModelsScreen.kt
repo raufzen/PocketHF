@@ -52,6 +52,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import com.localhf.chat.ui.theme.LocalPocketColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +93,7 @@ fun ModelsScreen(
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
 
+    val pColors = LocalPocketColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val localMap = remember(localModels) { localModels.associateBy { it.modelId } }
     val isEngineBusy = engineState is EngineState.LoadingModel || engineState is EngineState.Generating
@@ -116,9 +119,11 @@ fun ModelsScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
+        containerColor = pColors.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = pColors.background),
                 title = { Text("Hugging Face Models", fontWeight = FontWeight.Bold) },
                 actions = {
                     AssistChip(

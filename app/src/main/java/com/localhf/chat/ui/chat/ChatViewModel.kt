@@ -152,6 +152,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         voiceManager.stop()
     }
 
+    suspend fun exportConversationMarkdown(): String {
+        val convId = _currentConversationId.value ?: return ""
+        val msgs = repository.getMessagesSnapshot(convId)
+        return buildString {
+            appendLine("# PocketHF Chat Export")
+            appendLine()
+            msgs.forEach { m ->
+                val who = if (m.role == "user") "User" else (m.modelName ?: "Assistant")
+                appendLine("### $who")
+                appendLine(m.content)
+                appendLine()
+            }
+        }.trim()
+    }
+
     fun sendMessage(overridePrompt: String? = null) {
         val text = (overridePrompt ?: _inputText.value).trim()
         val imageUri = if (overridePrompt == null) _attachedImageUri.value else null

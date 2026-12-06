@@ -48,18 +48,18 @@
       <p>Plug in one or more free <strong>Google AI Studio</strong> keys to access all Gemini models (Text, Thinking, <strong>Nano Banana</strong> Image Generation, Vision, and TTS) with automatic rate-limit key rotation.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🎙️ Voice Input &amp; Multi-Engine TTS</h3>
-      <p>Built-in speech-to-text mic button and 3 text-to-speech engines: <strong>Google Gemini TTS</strong> (<code>Kore</code>, <code>Puck</code>, <code>Aoede</code>…), optional <strong>ElevenLabs</strong>, and free <strong>Offline Android TTS</strong>.</p>
+      <h3>🎙️ Hands-Free Voice Call &amp; Multi-Engine TTS</h3>
+      <p>Built-in speech-to-text mic button, <strong>Hands-Free Voice Call</strong> mode, and 3 text-to-speech engines: <strong>Google Gemini TTS</strong> (<code>Kore</code>, <code>Puck</code>, <code>Aoede</code>…), optional <strong>ElevenLabs</strong>, and free <strong>Offline Android TTS</strong>.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>💬 Rich Chat UI &amp; Persistence</h3>
-      <p>Multi-session chat history in <strong>Room SQLite</strong> with automatic KV-cache restoration, dark syntax-ready code blocks with 1-tap copy, tokens/sec telemetry, stop, and regenerate.</p>
+      <h3>💬 Rich Chat UI &amp; Slash Commands</h3>
+      <p>Floating composer with <strong>Slash Commands</strong> (<code>/summarize</code>, <code>/explain</code>, <code>/code</code>, <code>/translate</code>, <code>/imagine</code>, <code>/clear</code>), collapsible <code>&lt;think&gt;</code> reasoning cards, syntax-highlighted code blocks, Markdown export, and Room SQLite persistence.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔄 In-App GitHub Auto-Updater</h3>
-      <p>Checks GitHub Releases automatically and lets you tap <strong>Update Now</strong> or <strong>Update Later</strong>. Consistently signed with a release keystore so updates install cleanly in-place.</p>
+      <h3>🎨 Live Theme Gallery &amp; Auto-Updater</h3>
+      <p>6 built-in Dark &amp; Light themes with live mini-preview cards, Light/Dark/Auto mode, chat font scaling, grouped drill-down settings, plus consistent keystore-signed in-app GitHub updates.</p>
     </td>
   </tr>
 </table>
