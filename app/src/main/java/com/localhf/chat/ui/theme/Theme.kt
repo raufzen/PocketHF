@@ -37,7 +37,14 @@ data class PocketColors(
     val syntaxNumber: Color,
     val syntaxComment: Color,
     val syntaxFunction: Color
-)
+) {
+    val accent: Color get() = primary
+    val onAccent: Color get() = Color.White
+    val textPrimary: Color get() = onBackground
+    val textMuted: Color get() = textSecondary
+    val surfaceVariant: Color get() = card
+    val codeBackground: Color get() = codeBg
+}
 
 @Immutable
 data class PocketThemeSpec(
