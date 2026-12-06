@@ -29,7 +29,8 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application as PocketHfApp
+    private val app = PocketHfApp.from(application)
+    private val appContext = application
     private val settingsStore = app.settingsDataStore
     private val repository = app.chatRepository
 
@@ -54,7 +55,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val nativeInfo: StateFlow<String> = _nativeInfo.asStateFlow()
 
     val totalRamBytes: Long by lazy {
-        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
         info.totalMem
@@ -263,9 +264,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val savedPath = withContext(Dispatchers.IO) {
                 runCatching {
-                    val dir = File(app.filesDir, "profile").apply { mkdirs() }
+                    val dir = File(appContext.filesDir, "profile").apply { mkdirs() }
                     val out = File(dir, "avatar_${System.currentTimeMillis()}.jpg")
-                    app.contentResolver.openInputStream(uri)?.use { input ->
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(out).use { fos -> input.copyTo(fos) }
                     }
                     out.absolutePath

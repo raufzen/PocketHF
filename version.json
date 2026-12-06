@@ -1,0 +1,11 @@
+{
+  "version_code": 148,
+  "version_name": "2.0.0",
+  "min_supported_version_code": 2,
+  "changelog": [
+    "Full AntiGem Standalone Engine merged into PocketHF: Linux rootfs environment (GitHub/HuggingFace), agy_ide_bridge, AntiGravity (Google OAuth login), Claude Code CLI, OpenAI Codex CLI, OpenCode, Terminal, Browser + MCP, IDE, Chroot, Jarvis, MiniApps, Notes & Private Space",
+    "Dedicated PocketHF Offline & Direct Gemini Mode: run 100% offline GGUF models with llama.cpp + Hugging Face Hub search & resumable downloads, plus Google AI Studio Direct Multi-Key with 3-step Text -> Image -> Voice wizard",
+    "Uses 10-byte package ID (com.pockhf) for native Termux binary relocation and full Linux tool execution"
+  ],
+  "is_critical": false
+}

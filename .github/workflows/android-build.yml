@@ -18,27 +18,41 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Init llama.cpp submodule
         run: |
           git submodule update --init --depth 1 third_party/llama.cpp || git submodule update --init third_party/llama.cpp
 
-      - name: Set up JDK 17
+      - name: Fetch termux-am submodule
+        run: |
+          if [ ! -f "termux-am/app/src/main/AndroidManifest.xml" ]; then
+            rm -rf termux-am
+            git clone --depth 1 https://github.com/termux/TermuxAm.git termux-am
+          fi
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'agy_ide_bridge/go.mod'
 
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools cmake;3.31.6 ndk;29.0.13113456
+          packages: platform-tools cmake;3.31.6 ndk;29.0.13113456 platforms;android-36
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+        run: chmod +x gradlew scripts/build_all_apks.sh
 
       - name: Prepare Release Signing Keystore
         env:
@@ -56,24 +70,28 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: ./gradlew testDebugUnitTest -Pabi=arm64 --no-daemon
 
-      - name: Build Debug & Release APKs
-        run: ./gradlew assembleDebug assembleRelease --no-daemon
+      - name: Build Release & Debug APKs (ARM64 + AntiGem Bridge + llama.cpp)
+        run: ./gradlew :app:assembleRelease :app:assembleDebug -Pabi=arm64 --no-daemon
 
-      - name: Rename APK artifacts with version
+      - name: Package Versioned APKs
         run: |
-          VER=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VCODE=$(grep 'versionCode = ' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          VER=$(python3 scripts/release_version.py name)
+          VCODE=$(python3 scripts/release_version.py code)
           echo "APP_VER=$VER" >> $GITHUB_ENV
           echo "APP_VCODE=$VCODE" >> $GITHUB_ENV
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk "artifacts/PocketHF-v${VER}-debug.apk"
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "artifacts/PocketHF-v${VER}-release.apk"
-          elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "artifacts/PocketHF-v${VER}-release-unsigned.apk"
+          if [ -f app/build/outputs/apk/debug/antiGem-debug.apk ]; then
+            cp app/build/outputs/apk/debug/antiGem-debug.apk "artifacts/PocketHF-v${VER}-debug.apk"
           fi
+          if [ -f app/build/outputs/apk/release/antiGem-release.apk ]; then
+            cp app/build/outputs/apk/release/antiGem-release.apk "artifacts/PocketHF-v${VER}.apk"
+            cp app/build/outputs/apk/release/antiGem-release.apk "artifacts/PocketHF-v${VER}-release.apk"
+          elif [ -f app/build/outputs/apk/release/antiGem-release-unsigned.apk ]; then
+            cp app/build/outputs/apk/release/antiGem-release-unsigned.apk "artifacts/PocketHF-v${VER}-release-unsigned.apk"
+          fi
+          ls -lh artifacts/
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4

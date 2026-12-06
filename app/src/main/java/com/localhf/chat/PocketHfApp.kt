@@ -1,6 +1,7 @@
 package com.localhf.chat
 
 import android.app.Application
+import android.content.Context
 import com.localhf.chat.data.agent.AgentToolExecutor
 import com.localhf.chat.data.download.ModelDownloadManager
 import com.localhf.chat.data.linux.LinuxEnvironmentManager
@@ -14,63 +15,40 @@ import com.localhf.chat.data.update.AppUpdater
 import com.localhf.chat.data.voice.VoiceManager
 import com.localhf.llama.LlamaEngine
 
-class PocketHfApp : Application() {
+class PocketHfContainer(context: Context) {
+    private val appContext = context.applicationContext
 
-    lateinit var database: AppDatabase
-        private set
-    lateinit var settingsDataStore: SettingsDataStore
-        private set
-    lateinit var huggingFaceApi: HuggingFaceApi
-        private set
-    lateinit var geminiApi: GeminiApi
-        private set
-    lateinit var openAiCompatibleApi: OpenAiCompatibleApi
-        private set
-    lateinit var linuxEnvironmentManager: LinuxEnvironmentManager
-        private set
-    lateinit var agentToolExecutor: AgentToolExecutor
-        private set
-    lateinit var voiceManager: VoiceManager
-        private set
-    lateinit var llamaEngine: LlamaEngine
-        private set
-    lateinit var downloadManager: ModelDownloadManager
-        private set
-    lateinit var chatRepository: ChatRepository
-        private set
-    lateinit var appUpdater: AppUpdater
-        private set
-
-    override fun onCreate() {
-        super.onCreate()
-        database = AppDatabase.getInstance(this)
-        settingsDataStore = SettingsDataStore(this)
-        huggingFaceApi = HuggingFaceApi()
-        geminiApi = GeminiApi(huggingFaceApi.okHttpClient)
-        openAiCompatibleApi = OpenAiCompatibleApi(huggingFaceApi.okHttpClient)
-        linuxEnvironmentManager = LinuxEnvironmentManager(
-            context = this,
-            okHttpClient = huggingFaceApi.okHttpClient
-        )
-        agentToolExecutor = AgentToolExecutor(
-            linuxManager = linuxEnvironmentManager,
-            settingsDataStore = settingsDataStore
-        )
-        voiceManager = VoiceManager(
-            context = this,
+    val database: AppDatabase by lazy { AppDatabase.getInstance(appContext) }
+    val settingsDataStore: SettingsDataStore by lazy { SettingsDataStore(appContext) }
+    val huggingFaceApi: HuggingFaceApi by lazy { HuggingFaceApi() }
+    val geminiApi: GeminiApi by lazy { GeminiApi(huggingFaceApi.okHttpClient) }
+    val openAiCompatibleApi: OpenAiCompatibleApi by lazy { OpenAiCompatibleApi(huggingFaceApi.okHttpClient) }
+    val linuxEnvironmentManager: LinuxEnvironmentManager by lazy {
+        LinuxEnvironmentManager(context = appContext, okHttpClient = huggingFaceApi.okHttpClient)
+    }
+    val agentToolExecutor: AgentToolExecutor by lazy {
+        AgentToolExecutor(linuxManager = linuxEnvironmentManager, settingsDataStore = settingsDataStore)
+    }
+    val voiceManager: VoiceManager by lazy {
+        VoiceManager(
+            context = appContext,
             okHttpClient = huggingFaceApi.okHttpClient,
             geminiApi = geminiApi,
             settingsDataStore = settingsDataStore
         )
-        llamaEngine = LlamaEngine.getInstance(this)
-        downloadManager = ModelDownloadManager(
-            context = this,
+    }
+    val llamaEngine: LlamaEngine by lazy { LlamaEngine.getInstance(appContext) }
+    val downloadManager: ModelDownloadManager by lazy {
+        ModelDownloadManager(
+            context = appContext,
             api = huggingFaceApi,
             localModelDao = database.localModelDao(),
             settingsDataStore = settingsDataStore
         )
-        chatRepository = ChatRepository(
-            context = this,
+    }
+    val chatRepository: ChatRepository by lazy {
+        ChatRepository(
+            context = appContext,
             db = database,
             settingsDataStore = settingsDataStore,
             llamaEngine = llamaEngine,
@@ -80,9 +58,13 @@ class PocketHfApp : Application() {
             voiceManager = voiceManager,
             downloadManager = downloadManager
         )
-        appUpdater = AppUpdater(
-            context = this,
-            okHttpClient = huggingFaceApi.okHttpClient
-        )
     }
+    val appUpdater: AppUpdater by lazy {
+        AppUpdater(context = appContext, okHttpClient = huggingFaceApi.okHttpClient)
+    }
+}
+
+object PocketHfApp {
+    fun from(application: Application): PocketHfContainer =
+        (application as ai.antigem.AntiGemApplication).offlineContainer
 }

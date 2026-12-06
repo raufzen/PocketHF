@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class WorkspaceViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application as PocketHfApp
+    private val app = PocketHfApp.from(application)
     private val linuxManager = app.linuxEnvironmentManager
     private val settingsStore = app.settingsDataStore
 

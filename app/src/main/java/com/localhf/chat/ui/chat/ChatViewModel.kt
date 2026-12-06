@@ -35,7 +35,7 @@ data class AttachedWorkspaceFile(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application as PocketHfApp
+    private val app = PocketHfApp.from(application)
     private val repository = app.chatRepository
     private val settingsStore = app.settingsDataStore
     private val voiceManager = app.voiceManager

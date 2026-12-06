@@ -43,7 +43,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.localhf.chat.BuildConfig
+import ai.antigem.BuildConfig
 import com.localhf.chat.data.model.HfModelUtils
 import com.localhf.chat.ui.chat.ChatScreen
 import com.localhf.chat.ui.chat.ChatViewModel
@@ -67,7 +67,8 @@ private sealed class TabRoute(val route: String, val label: String, val icon: Im
 @Composable
 fun PocketHfAppUi(
     launchJarvisRequested: Boolean = false,
-    onConsumeLaunchJarvis: () -> Unit = {}
+    onConsumeLaunchJarvis: () -> Unit = {},
+    onBackToAntiGem: (() -> Unit)? = null
 ) {
     val navController = rememberNavController()
     val chatViewModel: ChatViewModel = viewModel()
@@ -116,11 +117,24 @@ fun PocketHfAppUi(
         }
     }
 
+    com.localhf.chat.ui.theme.PocketHfTheme(
+        themeMode = appSettings.themeMode,
+        lightThemeId = appSettings.lightThemeId,
+        darkThemeId = appSettings.darkThemeId
+    ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             NavigationBar {
+                if (onBackToAntiGem != null) {
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = onBackToAntiGem,
+                        icon = { Icon(Icons.Default.Terminal, contentDescription = "AntiGem Linux") },
+                        label = { Text("AntiGem") }
+                    )
+                }
                 tabs.forEach { tab ->
                     NavigationBarItem(
                         selected = currentRoute == tab.route,
@@ -200,6 +214,7 @@ fun PocketHfAppUi(
         onOpenInstallSettings = { updateViewModel.openInstallPermissionSettings() },
         onRetryInstall = { updateViewModel.retryInstallAfterPermission() }
     )
+    }
 }
 
 @Composable

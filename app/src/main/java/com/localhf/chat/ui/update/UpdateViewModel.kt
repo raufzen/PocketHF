@@ -34,7 +34,7 @@ sealed interface UpdateUiState {
 }
 
 class UpdateViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application as PocketHfApp
+    private val app = PocketHfApp.from(application)
     private val updater = app.appUpdater
     private val settingsStore = app.settingsDataStore
 
