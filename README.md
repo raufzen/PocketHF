@@ -1,122 +1,209 @@
 <div align="center">
 
-# 🤗 PocketHF
+<img src="assets/banner.svg" alt="PocketHF Banner" width="100%" />
 
-**Run Hugging Face AI Models 100% Locally & Offline on Android**
+<br />
+<br />
 
-[![Build Android APK](https://github.com/raufzen/PocketHF/actions/workflows/android-build.yml/badge.svg)](https://github.com/raufzen/PocketHF/actions/workflows/android-build.yml)
-[![Latest Release](https://img.shields.io/github/v/release/raufzen/PocketHF?color=f59e0b&label=Download%20APK)](https://github.com/raufzen/PocketHF/releases/latest)
-[![Platform](https://img.shields.io/badge/Android-9.0%2B%20(API%2028%2B)-34d399)](#)
-[![Engine](https://img.shields.io/badge/Engine-llama.cpp%20v1.1.1-38bdf8)](https://github.com/ggml-org/llama.cpp)
+[![Latest Release](https://img.shields.io/github/v/release/raufzen/PocketHF?style=for-the-badge&logo=android&logoColor=white&color=F59E0B&label=Download%20APK)](https://github.com/raufzen/PocketHF/releases/latest)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/raufzen/PocketHF/android-build.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=CI%20Build)](https://github.com/raufzen/PocketHF/actions/workflows/android-build.yml)
+[![Android](https://img.shields.io/badge/Android-9.0%2B%20(API%2028%2B)-10B981?style=for-the-badge&logo=android&logoColor=white)](#)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](#)
+[![llama.cpp](https://img.shields.io/badge/llama.cpp-v1.1.1%20JNI-38BDF8?style=for-the-badge&logo=cplusplus&logoColor=white)](https://github.com/ggml-org/llama.cpp)
 
-*Download GGUF models directly from Hugging Face Hub once — then chat completely offline forever with zero API fees, zero cloud tracking, and seamless in-app GitHub updates.*
+<p align="center">
+  <strong>Download GGUF models from Hugging Face once and chat 100% offline — or seamlessly switch to Google AI Studio (Gemini, Nano Banana Images &amp; Cloud TTS) inside the same chat history.</strong>
+</p>
+
+<p align="center">
+  <a href="#-highlights">Highlights</a> •
+  <a href="#-offline--cloud-models">Models</a> •
+  <a href="#-hybrid-ai-flow">Architecture</a> •
+  <a href="#-installation--updates">Install APK</a> •
+  <a href="#-guides--faq">Guides</a> •
+  <a href="#-building-from-source">Build</a>
+</p>
 
 </div>
 
 ---
 
-## ✨ Key Features
+## ✨ Highlights
 
-- **🧠 100% Offline On-Device Inference**
-  - Powered by native C++ [`llama.cpp`](https://github.com/ggml-org/llama.cpp) (`v1.1.1`) via JNI (`arm64-v8a` with KleidiAI + OpenMP, plus `x86_64` emulator support).
-  - Real-time token streaming with tokens/sec telemetry, copy, stop generation, and regenerate response.
-- **🤗 Direct Hugging Face Hub Integration**
-  - **1-Tap Recommended Starter Models**: Pre-verified GGUF builds ready to run on phones with 2 GB–6+ GB RAM.
-  - **Live Hub Search**: Search any public (or token-gated) GGUF repository on Hugging Face, inspect quantization variants (`Q4_K_M`, `IQ4_XS`, `Q8_0`, etc.) and exact file sizes, and download directly.
-- **⬇️ Resumable Foreground Downloads**
-  - Uses HTTP `Range` requests with `.part` checkpoints, persistent notification progress bars, Pause / Resume / Cancel controls, and free-storage validation.
-- **🎙️ Voice Input & Text-to-Speech (TTS)**
-  - **Voice-to-Text Mic** button right in the chat bar for hands-free prompting.
-  - **Google Gemini Cloud TTS** (`gemini-2.5-flash-preview-tts` with selectable voices: `Kore`, `Puck`, `Aoede`, `Charon`, `Fenrir`, `Zephyr`), **ElevenLabs**, and **Built-in Offline Android TTS**.
-- **🎨 Gemini Image Generation & Vision (Nano Banana)**
-  - Generate images directly inside chat using `gemini-2.5-flash-image` / `gemini-3.1-flash-image`, attach photos from your gallery for Vision Q&A or image editing, and save generated images to your Gallery.
-- **📂 Import & Auto-Detect Local `.gguf` Models**
-  - Pick any `.gguf` model from your phone storage via **Import .gguf** or drop files into the app's models folder and tap **Rescan**.
-- **✨ Hybrid Google AI Studio (Gemini) Multi-Key Mode**
-  - Plug in one or more free Google AI Studio (`aistudio.google.com/apikey`) keys to browse **all** Gemini models (`Text`, `Thinking`, `Image`, `Voice/TTS`) inside the **same chat history** with automatic rate-limit failover.
-- **🔄 Built-In GitHub Auto-Updater (`Update Now` / `Update Later`)**
-  - Automatically checks GitHub Releases on startup (and manually in Settings).
-  - Prompts with release notes and **Update Now** / **Update Later**.
-  - Downloads and installs signed APK updates **in-place** over your existing installation — preserving all downloaded models and offline chat history with zero package-conflict errors.
-- **💬 Multi-Session Offline Chat History & Rich Formatting**
-  - Persisted locally in **Room (SQLite)** with automatic KV-cache history restoration when switching chats.
-  - Renders fenced code blocks with syntax labels & 1-tap code copy, inline monospace code, and bold text.
-- **🎛️ Full Inference Control**
-  - Customize your System Prompt, Temperature, Top-P, Max Response Tokens, Context Window (`512`–`8192`), CPU Threads, and optional Hugging Face read token.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧠 100% Offline On-Device AI</h3>
+      <p>Compiled natively with <strong>llama.cpp v1.1.1</strong> (ARM KleidiAI + OpenMP for <code>arm64-v8a</code> and <code>x86_64</code>). Stream responses directly on your phone with zero internet, zero tracking, and zero token fees.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🤗 Hugging Face Hub &amp; Local Import</h3>
+      <p>1-tap curated starter models, live GGUF Hub search with quantization &amp; size inspection, resumable foreground downloads, plus <strong>Import <code>.gguf</code></strong> and folder <strong>Rescan</strong> for local files.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⚡ Hybrid Google Gemini Multi-Key</h3>
+      <p>Plug in one or more free <strong>Google AI Studio</strong> keys to access all Gemini models (Text, Thinking, <strong>Nano Banana</strong> Image Generation, Vision, and TTS) with automatic rate-limit key rotation.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎙️ Voice Input &amp; Multi-Engine TTS</h3>
+      <p>Built-in speech-to-text mic button and 3 text-to-speech engines: <strong>Google Gemini TTS</strong> (<code>Kore</code>, <code>Puck</code>, <code>Aoede</code>…), optional <strong>ElevenLabs</strong>, and free <strong>Offline Android TTS</strong>.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>💬 Rich Chat UI &amp; Persistence</h3>
+      <p>Multi-session chat history in <strong>Room SQLite</strong> with automatic KV-cache restoration, dark syntax-ready code blocks with 1-tap copy, tokens/sec telemetry, stop, and regenerate.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔄 In-App GitHub Auto-Updater</h3>
+      <p>Checks GitHub Releases automatically and lets you tap <strong>Update Now</strong> or <strong>Update Later</strong>. Consistently signed with a release keystore so updates install cleanly in-place.</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 📦 Recommended Starter Models (Built-In)
+## 📦 Offline & Cloud Models
 
-| Model | Quantization | Download Size | Recommended RAM | Best For |
+### Curated Hugging Face GGUF Starter Models (Offline)
+
+| Model | Quant | Size | Min RAM | Best For |
 | :--- | :---: | :---: | :---: | :--- |
-| **SmolLM2 360M Instruct** | `Q4_K_M` | ~258 MB | 2 GB+ | Fastest responses on any device |
-| **Qwen 2.5 0.5B Instruct** | `Q4_K_M` | ~469 MB | 3 GB+ | Multilingual chat & quick tasks |
+| **SmolLM2 360M Instruct** | `Q4_K_M` | ~258 MB | 2 GB+ | Instant replies on any phone |
+| **Qwen 2.5 0.5B Instruct** | `Q4_K_M` | ~469 MB | 3 GB+ | Multilingual chat & quick Q&A |
 | **Llama 3.2 1B Instruct** | `Q4_K_M` | ~770 MB | 4 GB+ | Balanced everyday assistant |
-| **Qwen 2.5 1.5B Instruct** | `Q4_K_M` | ~1.04 GB | 4 GB+ | Strong reasoning & coding |
-| **Gemma 2 2B Instruct** | `Q4_K_M` | ~1.59 GB | 6 GB+ | Detailed, high-quality answers |
+| **Qwen 2.5 1.5B Instruct** | `Q4_K_M` | ~1.04 GB | 4 GB+ | Coding, math & reasoning |
+| **Gemma 2 2B Instruct** | `Q4_K_M` | ~1.59 GB | 6 GB+ | Rich, detailed responses |
+
+### Google AI Studio / Gemini Capabilities (Optional Cloud Mode)
+
+| Category | Example Models | What PocketHF Supports |
+| :--- | :--- | :--- |
+| **Text & Thinking** | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview` | SSE token streaming, photo Vision Q&A, shared chat history |
+| **Image (Nano Banana)** | `gemini-2.5-flash-image`, `gemini-3.1-flash-image` | Text-to-image, photo editing, in-chat preview & **Save to Gallery** |
+| **Voice (TTS)** | `gemini-2.5-flash-preview-tts` | Natural AI voice synthesis (`Kore`, `Puck`, `Aoede`, `Charon`, `Fenrir`, `Zephyr`) |
 
 ---
 
-## 📥 Installation
+## 🔄 Hybrid AI Flow
 
-1. Visit [**Releases**](https://github.com/raufzen/PocketHF/releases/latest) and download **`PocketHF-release.apk`** (recommended, signed & optimized) or `PocketHF-debug.apk`.
-2. Install the APK on your Android 9.0+ device.
-3. Open **Models** → tap **Get** on any starter model (or search Hugging Face Hub) → tap **Load** → switch off Wi-Fi/Mobile Data if you want and chat 100% offline!
-
-> **Note on In-App Updates:** Starting from `v1.0.2`, release builds are signed consistently with the repository's release keystore so every future update (`Update Now`) installs cleanly in-place without uninstalling the app.
-
----
-
-## 🏗️ Architecture
-
-```text
-PocketHF/
-├── app/                          # Jetpack Compose Material 3 Android App
-│   ├── data/
-│   │   ├── download/             # Resumable HTTP Range downloader + ForegroundService
-│   │   ├── local/                # Room DB (conversations, messages, models) & DataStore
-│   │   ├── model/                # Curated starter GGUF models & Hugging Face DTOs
-│   │   ├── remote/               # Hugging Face Hub REST API client (OkHttp + JSON)
-│   │   ├── repository/           # Chat orchestration & KV-cache synchronization
-│   │   └── update/               # GitHub Releases auto-updater & FileProvider installer
-│   └── ui/
-│       ├── chat/                 # Multi-session chat UI, code block cards, streaming
-│       ├── models/               # Starter models, HF Hub search, download manager
-│       ├── settings/             # Update checker, HF token, sampler & CPU controls
-│       └── update/               # Update Now / Update Later dialog & progress state
-├── llama/                        # Native C++ JNI Bridge Module
-│   └── src/main/cpp/
-│       ├── CMakeLists.txt        # Builds llama.cpp + llama-jni shared libraries
-│       └── llama_jni.cpp         # Thread-safe JNI wrapper (context shift, chat templates)
-├── third_party/llama.cpp/        # Pinned submodule (ggml-org/llama.cpp v1.1.1)
-└── .github/workflows/
-    └── android-build.yml         # CI: unit tests, signed APK build & GitHub Release publishing
+```mermaid
+flowchart LR
+    U["User Prompt / Mic / Photo"] --> R{"Active Provider"}
+    R -- "Offline (GGUF)" --> L["llama.cpp JNI Engine"]
+    L --> DB["Room SQLite History"]
+    R -- "Cloud (Gemini)" --> G{"Model Type"}
+    G -- "Text / Thinking" --> GS["SSE Stream + Key Rotation"]
+    G -- "Nano Banana (Image)" --> GI["Image Gen / Edit -> Gallery"]
+    G -- "TTS Model" --> GV["Gemini Audio WAV -> Speaker"]
+    GS --> DB
+    GI --> DB
+    GV --> DB
 ```
 
 ---
 
-## 🛠️ Building & CI/CD
+## 📥 Installation & Updates
 
-### GitHub Actions (Automated)
-Every push to `main` runs unit tests, builds signed APKs, and **automatically publishes a GitHub Release** for the new `versionName` (`v1.0.3`, etc.)—no manual tagging required. Pushing a `v*` tag also publishes a Release.
+1. Open the [**Latest Release**](https://github.com/raufzen/PocketHF/releases/latest) page.
+2. Download **`PocketHF-v<version>-release.apk`** (signed, R8-optimized, ~112 MB).
+3. Install it on Android **9.0+ (API 28+)** — `arm64-v8a` and `x86_64` supported.
+4. Choose your mode:
+   - **Offline AI**: Open **Models** → tap **Get** on any starter model (or search Hugging Face / **Import `.gguf`**) → tap **Load** → chat with internet turned off.
+   - **Cloud AI**: Open **Settings** → paste a free Google AI Studio key → tap **Load Models** → switch freely between Offline and Gemini models inside the same chat.
 
-To enable consistent in-place release signing in GitHub Actions, configure these repository secrets:
-- `ANDROID_KEYSTORE_BASE64` — Base64-encoded `.jks` / `.p12` keystore
-- `ANDROID_KEYSTORE_PASSWORD` — Keystore password
-- `ANDROID_KEY_ALIAS` — Signing key alias
-- `ANDROID_KEY_PASSWORD` — Key password
+> **In-App Updates:** Starting from `v1.0.2+`, release APKs share the same persistent signing keystore. Whenever a new GitHub Release is published, PocketHF prompts **Update Now** / **Update Later** and installs updates in-place without losing downloaded models or chat history.
 
-### Local Build (Android Studio / CLI)
+---
+
+## 📚 Guides & FAQ
+
+<details>
+<summary><strong>1. How to get free Google AI Studio (Gemini) API keys & avoid rate limits</strong></summary>
+
+1. Visit [`aistudio.google.com/apikey`](https://aistudio.google.com/apikey) and create a free API key.
+2. Open **Settings → Google AI Studio (Gemini)** in PocketHF and paste your key.
+3. PocketHF automatically fetches **all** available models (`Text`, `Thinking`, `Image`, `Voice/TTS`).
+4. **Pro Tip:** Add 2 or more keys in Settings—if Key #1 hits a rate limit (`429`/`403`), PocketHF automatically rotates to Key #2 mid-conversation without losing chat history!
+
+</details>
+
+<details>
+<summary><strong>2. Why doesn't PocketHF run local Hugging Face image generation models?</strong></summary>
+
+Heavy diffusion models (such as Stable Diffusion XL or FLUX, 4 GB–12 GB+) exceed mobile RAM budgets and cause severe thermal throttling on low- and mid-end smartphones. Instead, PocketHF recommends:
+- **Offline**: Quantized `Q4_K_M` / `IQ4_XS` text models (`360M`–`2B`).
+- **Image Generation**: Free **Nano Banana** (`gemini-2.5-flash-image` / `gemini-3.1-flash-image`) via your Google AI Studio API key directly inside PocketHF.
+
+</details>
+
+<details>
+<summary><strong>3. How to load existing <code>.gguf</code> models from phone storage</strong></summary>
+
+- **From any folder**: Open **Models → Import `.gguf`** and pick any `.gguf` file from Downloads or SD card (PocketHF validates the `GGUF` header automatically).
+- **Manual folder restore**: If you placed `.gguf` files inside `Android/data/com.localhf.chat/files/models/`, tap **Rescan** in the **Models** tab to register them instantly.
+
+</details>
+
+---
+
+## 🏗️ Project Architecture
+
+```text
+PocketHF/
+├── assets/banner.svg             # Vector hero banner
+├── CHANGELOG.md                  # Structured release notes used by CI & in-app updater
+├── app/                          # Jetpack Compose Material 3 Android App
+│   ├── data/
+│   │   ├── download/             # Resumable HTTP Range downloader, GGUF importer & ForegroundService
+│   │   ├── local/                # Room DB v2 (Migration 1->2) & DataStore Preferences
+│   │   ├── model/                # Curated starter GGUF models & Hugging Face DTOs
+│   │   ├── remote/               # Hugging Face Hub & Google Gemini (Stream/Image/TTS) clients
+│   │   ├── repository/           # Unified Local + Gemini orchestration & key rotation
+│   │   ├── update/               # GitHub Releases auto-updater & FileProvider installer
+│   │   └── voice/                # Gemini TTS, ElevenLabs & Android Offline TTS manager
+│   └── ui/
+│       ├── chat/                 # Multi-session chat, code cards, images, mic & TTS playback
+│       ├── models/               # Starter models, HF Hub search, local GGUF import & downloads
+│       ├── settings/             # Updates, multi-key Gemini manager, Voice/TTS & sampler controls
+│       └── update/               # Update Now / Update Later modal & download progress
+├── llama/                        # Native C++ JNI Bridge Module
+│   └── src/main/cpp/
+│       ├── CMakeLists.txt        # Builds llama.cpp + llama-jni shared libraries
+│       └── llama_jni.cpp         # Thread-safe JNI wrapper (KV-cache restore, context shifting)
+├── third_party/llama.cpp/        # Pinned submodule (ggml-org/llama.cpp v1.1.1)
+└── .github/workflows/
+    └── android-build.yml         # CI: unit tests, keystore signing & automatic GitHub Releases
+```
+
+---
+
+## 🛠️ Building from Source
+
 ```bash
 git clone --recursive https://github.com/raufzen/PocketHF.git
 cd PocketHF
 ./gradlew testDebugUnitTest assembleDebug
 ```
-Requires JDK 17, Android SDK 36, NDK `29.0.13113456`, and CMake `3.31.6`.
+
+**Requirements:** JDK 17 • Android SDK 36 • NDK `29.0.13113456` • CMake `3.31.6`
+
+<details>
+<summary><strong>GitHub Actions Automated Release Secrets</strong></summary>
+
+Every push to `main` runs unit tests, builds signed APKs, and automatically publishes a GitHub Release when `versionName` changes (or on `v*` tags). Configure these repository secrets for consistent release signing:
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+</details>
 
 ---
 
-## 📄 License
-
-Built on top of [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) (MIT License). Model weights downloaded from Hugging Face remain subject to their respective model licenses.
+<div align="center">
+  <sub>Built with Kotlin, Jetpack Compose, and <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> (MIT License). Downloaded model weights remain subject to their respective Hugging Face / Google AI Studio licenses.</sub>
+</div>
