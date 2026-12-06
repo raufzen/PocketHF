@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
+import com.localhf.chat.data.local.TtsEngine
 import com.localhf.chat.data.remote.GeminiModelInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -101,6 +102,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setAutoSpeakReplies(enabled: Boolean) = viewModelScope.launch {
         settingsStore.setAutoSpeakReplies(enabled)
+    }
+
+    fun setTtsEngine(engine: TtsEngine) = viewModelScope.launch {
+        settingsStore.setTtsEngine(engine)
+    }
+
+    fun setGeminiTtsConfig(model: String, voice: String) = viewModelScope.launch {
+        settingsStore.setGeminiTtsConfig(model, voice)
     }
 
     fun saveElevenLabsConfig(apiKey: String, voiceId: String) = viewModelScope.launch {

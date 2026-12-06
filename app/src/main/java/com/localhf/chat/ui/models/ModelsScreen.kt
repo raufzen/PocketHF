@@ -1,5 +1,7 @@
 package com.localhf.chat.ui.models
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,9 +25,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AssistChip
@@ -85,10 +89,23 @@ fun ModelsScreen(
     val repoFiles by viewModel.repoFiles.collectAsStateWithLifecycle()
     val isLoadingFiles by viewModel.isLoadingFiles.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
+    val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val localMap = remember(localModels) { localModels.associateBy { it.modelId } }
     val isEngineBusy = engineState is EngineState.LoadingModel || engineState is EngineState.Generating
+
+    val ggufPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importLocalModel(uri)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.rescanLocalModels(silent = true)
+    }
 
     LaunchedEffect(actionMessage) {
         actionMessage?.let {
@@ -138,6 +155,37 @@ fun ModelsScreen(
                         onResume = { viewModel.resumeDownload(task) },
                         onCancel = { viewModel.cancelDownload(task.modelId) }
                     )
+                }
+            }
+
+            // Load / Import local GGUF model from phone storage
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { ggufPickerLauncher.launch(arrayOf("*/*")) },
+                        enabled = !isImporting,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isImporting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Importing…")
+                        } else {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import .gguf")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.rescanLocalModels(silent = false) }
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Rescan")
+                    }
                 }
             }
 

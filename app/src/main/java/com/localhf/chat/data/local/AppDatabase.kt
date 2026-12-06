@@ -12,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "conversations")
@@ -41,7 +43,8 @@ data class MessageEntity(
     val content: String,
     val modelName: String? = null,
     val tokensPerSec: Float? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val imagePath: String? = null
 )
 
 @Entity(tableName = "local_models")
@@ -88,8 +91,8 @@ interface MessageDao {
     @Insert
     suspend fun insert(message: MessageEntity): Long
 
-    @Query("UPDATE messages SET content = :content, tokensPerSec = :tokensPerSec WHERE id = :id")
-    suspend fun updateContent(id: Long, content: String, tokensPerSec: Float? = null)
+    @Query("UPDATE messages SET content = :content, tokensPerSec = :tokensPerSec, imagePath = :imagePath WHERE id = :id")
+    suspend fun updateOutput(id: Long, content: String, tokensPerSec: Float? = null, imagePath: String? = null)
 
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -109,6 +112,9 @@ interface LocalModelDao {
     @Query("SELECT * FROM local_models WHERE modelId = :modelId LIMIT 1")
     suspend fun getById(modelId: String): LocalModelEntity?
 
+    @Query("SELECT * FROM local_models WHERE localPath = :localPath LIMIT 1")
+    suspend fun getByPath(localPath: String): LocalModelEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(model: LocalModelEntity)
 
@@ -118,7 +124,7 @@ interface LocalModelDao {
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, LocalModelEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -130,13 +136,19 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN imagePath TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "pockethf.db"
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }

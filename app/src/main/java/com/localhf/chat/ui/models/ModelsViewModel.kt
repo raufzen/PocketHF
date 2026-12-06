@@ -1,6 +1,7 @@
 package com.localhf.chat.ui.models
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
@@ -57,8 +58,43 @@ class ModelsViewModel(application: Application) : AndroidViewModel(application) 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    private val _isImporting = MutableStateFlow(false)
+    val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
+
     val freeStorageBytes: Long
         get() = downloadManager.modelsDir.usableSpace
+
+    init {
+        rescanLocalModels(silent = true)
+    }
+
+    fun rescanLocalModels(silent: Boolean = false) {
+        viewModelScope.launch {
+            val found = downloadManager.syncLocalModelsFromDisk()
+            if (!silent) {
+                _actionMessage.value = if (found > 0) {
+                    "Detected $found local GGUF model(s) on disk!"
+                } else {
+                    "Models list synced (${localModels.value.size} available)"
+                }
+            }
+        }
+    }
+
+    fun importLocalModel(uri: Uri) {
+        if (_isImporting.value) return
+        viewModelScope.launch {
+            _isImporting.value = true
+            try {
+                val model = downloadManager.importLocalGguf(uri)
+                _actionMessage.value = "Imported ${model.displayName}! Tap Load to use it offline."
+            } catch (t: Throwable) {
+                _actionMessage.value = t.message ?: "Failed to import GGUF file"
+            } finally {
+                _isImporting.value = false
+            }
+        }
+    }
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query

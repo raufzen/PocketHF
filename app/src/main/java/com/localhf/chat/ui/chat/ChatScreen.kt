@@ -1,10 +1,19 @@
 package com.localhf.chat.ui.chat
 
 import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,12 +27,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -34,16 +45,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.WifiOff
@@ -55,6 +71,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,7 +101,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -99,8 +119,14 @@ import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.LocalModelEntity
 import com.localhf.chat.data.local.MessageEntity
 import com.localhf.chat.data.model.HfModelUtils
+import com.localhf.chat.data.remote.GeminiCapability
+import com.localhf.chat.data.remote.GeminiModelInfo
 import com.localhf.llama.EngineState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,9 +147,11 @@ fun ChatScreen(
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val localModels by viewModel.localModels.collectAsStateWithLifecycle()
     val inputText by viewModel.inputText.collectAsStateWithLifecycle()
+    val attachedImageUri by viewModel.attachedImageUri.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val quotaPrompt by viewModel.quotaExhaustedPrompt.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -148,6 +176,14 @@ fun ChatScreen(
                 val updated = if (inputText.isBlank()) spoken else "${inputText.trimEnd()} $spoken"
                 viewModel.updateInput(updated)
             }
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachImage(uri)
         }
     }
 
@@ -328,13 +364,57 @@ fun ChatScreen(
                                     clipboard.setText(AnnotatedString(msg.content))
                                     scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
                                 },
-                                onRegenerate = { viewModel.regenerateLastReply() }
+                                onRegenerate = { viewModel.regenerateLastReply() },
+                                onSaveImage = { path ->
+                                    scope.launch {
+                                        val ok = saveImageToGallery(context, path)
+                                        snackbarHostState.showSnackbar(
+                                            if (ok) "Image saved to Gallery!" else "Failed to save image"
+                                        )
+                                    }
+                                }
                             )
                         }
                     }
                 }
 
-                // Input bar with Mic + Send/Stop
+                // Attached Image Preview Chip
+                if (attachedImageUri != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.Image,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Image attached for Gemini Vision / Editing",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.attachImage(null) },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove image", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Input bar with Photo Picker + Mic + Send/Stop
                 Surface(
                     tonalElevation = 3.dp,
                     modifier = Modifier.fillMaxWidth()
@@ -342,9 +422,21 @@ fun ChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
+                        if (usingGemini) {
+                            IconButton(
+                                onClick = {
+                                    imagePickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Attach Image")
+                            }
+                        }
+
                         OutlinedTextField(
                             value = inputText,
                             onValueChange = viewModel::updateInput,
@@ -352,10 +444,16 @@ fun ChatScreen(
                             placeholder = {
                                 Text(
                                     when {
+                                        usingGemini && settings.activeGeminiModel.contains("image", true) ->
+                                            "Describe an image to generate…"
+                                        usingGemini && settings.activeGeminiModel.contains("tts", true) ->
+                                            "Type text for Gemini to speak…"
                                         usingGemini -> "Message ${settings.activeGeminiModel}…"
                                         activeModel != null -> "Ask anything offline…"
                                         else -> "Select a Local or Gemini model first"
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             maxLines = 5,
@@ -397,7 +495,7 @@ fun ChatScreen(
                                 )
                             }
                         } else {
-                            val canSend = inputText.isNotBlank() && isModelReady && !isLoadingModel
+                            val canSend = (inputText.isNotBlank() || attachedImageUri != null) && isModelReady && !isLoadingModel
                             IconButton(
                                 onClick = {
                                     if (!isModelReady) {
@@ -430,184 +528,32 @@ fun ChatScreen(
     }
 
     if (showModelPicker) {
-        ModalBottomSheet(onDismissRequest = { showModelPicker = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = "Select AI Provider & Model",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Switch anytime — your chat history stays synced across models.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    text = "Offline Local Models (Hugging Face GGUF)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(6.dp))
-                if (localModels.isEmpty()) {
-                    OutlinedButton(
-                        onClick = {
-                            showModelPicker = false
-                            onNavigateToModels()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Download Free Offline Models")
-                    }
-                } else {
-                    localModels.forEach { model ->
-                        val isActive = !usingGemini && activeModel?.modelId == model.modelId
-                        Card(
-                            onClick = {
-                                viewModel.loadModel(model)
-                                showModelPicker = false
-                            },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isActive) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = model.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "${model.quantization} • ${HfModelUtils.formatBytes(model.sizeBytes)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isActive) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = "Active",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Cloud Models (Google AI Studio / Gemini)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.secondary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (settings.geminiApiKeys.isNotEmpty()) {
-                        TextButton(onClick = { viewModel.refreshGeminiModels() }) {
-                            Text("Refresh")
-                        }
-                    }
-                }
-
-                if (settings.geminiApiKeys.isEmpty()) {
-                    OutlinedButton(
-                        onClick = {
-                            showModelPicker = false
-                            onNavigateToSettings()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Key, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Add Free Google Gemini API Key")
-                    }
-                } else {
-                    val modelsToShow = geminiModels.ifEmpty {
-                        listOf(
-                            com.localhf.chat.data.remote.GeminiModelInfo("gemini-2.5-flash", "Gemini 2.5 Flash"),
-                            com.localhf.chat.data.remote.GeminiModelInfo("gemini-2.0-flash", "Gemini 2.0 Flash")
-                        )
-                    }
-                    modelsToShow.take(8).forEach { gModel ->
-                        val isActive = usingGemini && settings.activeGeminiModel == gModel.id
-                        Card(
-                            onClick = {
-                                viewModel.selectGeminiModel(gModel.id)
-                                showModelPicker = false
-                            },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isActive) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = gModel.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = gModel.id,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isActive) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = "Active",
-                                        tint = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(20.dp))
+        ModelPickerSheet(
+            usingGemini = usingGemini,
+            activeLocalModel = activeModel,
+            localModels = localModels,
+            activeGeminiModel = settings.activeGeminiModel,
+            hasGeminiKeys = settings.geminiApiKeys.isNotEmpty(),
+            geminiModels = geminiModels,
+            onDismiss = { showModelPicker = false },
+            onSelectLocal = {
+                viewModel.loadModel(it)
+                showModelPicker = false
+            },
+            onSelectGemini = {
+                viewModel.selectGeminiModel(it)
+                showModelPicker = false
+            },
+            onRefreshGemini = { viewModel.refreshGeminiModels() },
+            onGoToModels = {
+                showModelPicker = false
+                onNavigateToModels()
+            },
+            onGoToSettings = {
+                showModelPicker = false
+                onNavigateToSettings()
             }
-        }
+        )
     }
 
     quotaPrompt?.let { msg ->
@@ -641,6 +587,264 @@ fun ChatScreen(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelPickerSheet(
+    usingGemini: Boolean,
+    activeLocalModel: LocalModelEntity?,
+    localModels: List<LocalModelEntity>,
+    activeGeminiModel: String,
+    hasGeminiKeys: Boolean,
+    geminiModels: List<GeminiModelInfo>,
+    onDismiss: () -> Unit,
+    onSelectLocal: (LocalModelEntity) -> Unit,
+    onSelectGemini: (String) -> Unit,
+    onRefreshGemini: () -> Unit,
+    onGoToModels: () -> Unit,
+    onGoToSettings: () -> Unit
+) {
+    var filterQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<GeminiCapability?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "Select AI Provider & Model",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Switch anytime — your chat history stays synced across models.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+
+            LazyColumn(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item {
+                    Text(
+                        text = "Offline Local Models (Hugging Face GGUF)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (localModels.isEmpty()) {
+                    item {
+                        OutlinedButton(
+                            onClick = onGoToModels,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download or Import Local GGUF Model")
+                        }
+                    }
+                } else {
+                    items(localModels, key = { "sheet_local_${it.modelId}" }) { model ->
+                        val isActive = !usingGemini && activeLocalModel?.modelId == model.modelId
+                        Card(
+                            onClick = { onSelectLocal(model) },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = model.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${model.quantization} • ${HfModelUtils.formatBytes(model.sizeBytes)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isActive) {
+                                    Icon(
+                                        Icons.Default.CheckCircle,
+                                        contentDescription = "Active",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Cloud Models (Google AI Studio / Gemini)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (hasGeminiKeys) {
+                            TextButton(onClick = onRefreshGemini) {
+                                Text("Refresh", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                if (!hasGeminiKeys) {
+                    item {
+                        OutlinedButton(
+                            onClick = onGoToSettings,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Key, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add Free Google Gemini API Key")
+                        }
+                    }
+                } else {
+                    item {
+                        OutlinedTextField(
+                            value = filterQuery,
+                            onValueChange = { filterQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("Filter Gemini models…") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = selectedCategory == null,
+                                    onClick = { selectedCategory = null },
+                                    label = { Text("All (${geminiModels.size})") }
+                                )
+                            }
+                            items(GeminiCapability.entries) { cap ->
+                                val count = geminiModels.count { it.capability == cap }
+                                if (count > 0) {
+                                    FilterChip(
+                                        selected = selectedCategory == cap,
+                                        onClick = {
+                                            selectedCategory = if (selectedCategory == cap) null else cap
+                                        },
+                                        label = { Text("${cap.badge} ($count)") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val allModels = geminiModels.ifEmpty {
+                        listOf(
+                            GeminiModelInfo("gemini-2.5-flash", "Gemini 2.5 Flash", capability = GeminiCapability.TEXT),
+                            GeminiModelInfo("gemini-2.5-flash-image", "Nano Banana", capability = GeminiCapability.IMAGE),
+                            GeminiModelInfo("gemini-2.5-flash-preview-tts", "Gemini 2.5 Flash TTS", capability = GeminiCapability.TTS)
+                        )
+                    }
+                    val filtered = allModels.filter { m ->
+                        val catOk = selectedCategory == null || m.capability == selectedCategory
+                        val qOk = filterQuery.isBlank() ||
+                            m.displayName.contains(filterQuery, true) ||
+                            m.id.contains(filterQuery, true)
+                        catOk && qOk
+                    }
+
+                    items(filtered, key = { "sheet_gem_${it.id}" }) { gModel ->
+                        val isActive = usingGemini && activeGeminiModel == gModel.id
+                        Card(
+                            onClick = { onSelectGemini(gModel.id) },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isActive) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = gModel.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = gModel.capability.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = gModel.id,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isActive) {
+                                    Icon(
+                                        Icons.Default.CheckCircle,
+                                        contentDescription = "Active",
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
     }
 }
 
@@ -688,10 +892,10 @@ private fun EmptyChatView(
         Text(
             text = when {
                 isLoadingModel -> "Loading model weights into RAM…"
-                usingGemini -> "Connected to $activeGeminiModel via your Google AI Studio key. Your chat history also works with Offline models!"
+                usingGemini -> "Connected to $activeGeminiModel. Supports text, Nano Banana image generation, Vision, and Gemini TTS!"
                 activeModel != null -> "Running ${activeModel.displayName} locally on your phone. Zero internet or API fees required."
                 localModelsCount > 0 -> "You have $localModelsCount offline model(s). Select one or connect Google Gemini."
-                else -> "Download a free Hugging Face model to run 100% offline, or plug in a free Google AI Studio (Gemini) API key."
+                else -> "Download or import a Hugging Face GGUF model to run 100% offline, or plug in a free Google AI Studio (Gemini) API key."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -710,7 +914,7 @@ private fun EmptyChatView(
             Button(onClick = onOpenModels) {
                 Icon(Icons.Default.Download, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Download Offline Models")
+                Text("Download / Import Offline Models")
             }
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onOpenSettings) {
@@ -719,12 +923,20 @@ private fun EmptyChatView(
                 Text("Or Add Free Gemini API Key")
             }
         } else {
-            val suggestions = listOf(
-                "Explain how on-device LLMs work simply",
-                "Write a quick Python script to sort files",
-                "Give me 5 productivity tips for studying",
-                "Help me draft a polite email"
-            )
+            val suggestions = if (usingGemini && activeGeminiModel.contains("image", true)) {
+                listOf(
+                    "A futuristic neon cyberpunk Tokyo street in rain, photorealistic",
+                    "A cute robot reading a book under a cozy lamp, 3D render",
+                    "Minimalist modern app logo for an AI chatbot, vibrant colors"
+                )
+            } else {
+                listOf(
+                    "Explain how on-device LLMs work simply",
+                    "Write a quick Python script to sort files",
+                    "Give me 5 productivity tips for studying",
+                    "Help me draft a polite email"
+                )
+            }
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -748,7 +960,8 @@ private fun MessageBubble(
     canRegenerate: Boolean,
     onToggleSpeak: () -> Unit,
     onCopy: () -> Unit,
-    onRegenerate: () -> Unit
+    onRegenerate: () -> Unit,
+    onSaveImage: (String) -> Unit
 ) {
     val isUser = message.role == "user"
     val bubbleClipboard = LocalClipboardManager.current
@@ -779,6 +992,38 @@ private fun MessageBubble(
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(2.dp))
+                }
+
+                // Render attached or generated image if present
+                message.imagePath?.let { imgPath ->
+                    val bitmap = remember(imgPath) {
+                        runCatching { BitmapFactory.decodeFile(imgPath) }.getOrNull()
+                    }
+                    bitmap?.let { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Message image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 140.dp, max = 280.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        if (!isUser) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { onSaveImage(imgPath) }) {
+                                    Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Save Image")
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
                 }
 
                 val displayContent = when {
@@ -848,6 +1093,30 @@ private fun MessageBubble(
         }
     }
 }
+
+private suspend fun saveImageToGallery(context: Context, localPath: String): Boolean =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val file = File(localPath)
+            if (!file.exists()) return@withContext false
+            val isPng = localPath.endsWith(".png", ignoreCase = true)
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "PocketHF_${System.currentTimeMillis()}.${if (isPng) "png" else "jpg"}")
+                put(MediaStore.Images.Media.MIME_TYPE, if (isPng) "image/png" else "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/PocketHF")
+                }
+            }
+            val uri: Uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext false
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(file).use { input ->
+                    input.copyTo(out)
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
 
 private sealed interface MessageSegment {
     data class TextBlock(val text: String) : MessageSegment

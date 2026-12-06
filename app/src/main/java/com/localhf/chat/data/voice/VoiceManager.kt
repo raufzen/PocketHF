@@ -5,6 +5,8 @@ import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.localhf.chat.data.local.SettingsDataStore
+import com.localhf.chat.data.local.TtsEngine
+import com.localhf.chat.data.remote.GeminiApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +29,7 @@ import java.util.Locale
 class VoiceManager(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
+    private val geminiApi: GeminiApi,
     private val settingsDataStore: SettingsDataStore
 ) {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -64,7 +67,7 @@ class VoiceManager(
         }
     }
 
-    fun speak(messageId: Long, rawText: String) {
+    fun speak(messageId: Long, rawText: String, forceGeminiTtsModel: String? = null) {
         val cleanText = sanitizeForSpeech(rawText)
         if (cleanText.isBlank()) return
 
@@ -77,10 +80,32 @@ class VoiceManager(
 
         scope.launch {
             val prefs = settingsDataStore.settingsFlow.first()
-            if (prefs.elevenLabsApiKey.isNotBlank()) {
+            val geminiKey = prefs.activeGeminiApiKey
+
+            val tryGeminiFirst = forceGeminiTtsModel != null ||
+                prefs.ttsEngine == TtsEngine.GEMINI ||
+                (prefs.ttsEngine == TtsEngine.AUTO && !geminiKey.isNullOrBlank())
+
+            if (tryGeminiFirst && !geminiKey.isNullOrBlank()) {
+                val modelToUse = forceGeminiTtsModel ?: prefs.geminiTtsModel
+                val keys = prefs.geminiApiKeys
+                val ordered = (0 until keys.size).map { (prefs.activeGeminiKeyIndex + it) % keys.size }
+                for (idx in ordered) {
+                    val ok = trySpeakWithGeminiTts(cleanText, keys[idx], modelToUse, prefs.geminiTtsVoice)
+                    if (ok) return@launch
+                }
+            }
+
+            if (prefs.ttsEngine == TtsEngine.ELEVENLABS && prefs.elevenLabsApiKey.isNotBlank()) {
                 val ok = trySpeakWithElevenLabs(cleanText, prefs.elevenLabsApiKey, prefs.elevenLabsVoiceId)
                 if (ok) return@launch
             }
+
+            if (prefs.ttsEngine == TtsEngine.AUTO && prefs.elevenLabsApiKey.isNotBlank()) {
+                val ok = trySpeakWithElevenLabs(cleanText, prefs.elevenLabsApiKey, prefs.elevenLabsVoiceId)
+                if (ok) return@launch
+            }
+
             speakWithAndroidTts(messageId, cleanText)
         }
     }
@@ -107,6 +132,21 @@ class VoiceManager(
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "msg_$messageId")
     }
 
+    private suspend fun trySpeakWithGeminiTts(
+        text: String,
+        apiKey: String,
+        modelId: String,
+        voiceName: String
+    ): Boolean = runCatching {
+        val wavBytes = geminiApi.synthesizeSpeechWav(apiKey, modelId, text, voiceName)
+        val wavFile = File(context.cacheDir, "tts_gemini.wav")
+        withContext(Dispatchers.IO) {
+            FileOutputStream(wavFile).use { it.write(wavBytes) }
+        }
+        playAudioFile(wavFile)
+        true
+    }.getOrDefault(false)
+
     private suspend fun trySpeakWithElevenLabs(
         text: String,
         apiKey: String,
@@ -132,28 +172,29 @@ class VoiceManager(
                 val bytes = resp.body?.bytes() ?: return@withContext false
                 FileOutputStream(audioFile).use { it.write(bytes) }
             }
-
-            withContext(Dispatchers.Main) {
-                val player = MediaPlayer().apply {
-                    setDataSource(audioFile.absolutePath)
-                    setOnCompletionListener {
-                        it.release()
-                        mediaPlayer = null
-                        _speakingMessageId.value = null
-                    }
-                    setOnErrorListener { mp, _, _ ->
-                        mp.release()
-                        mediaPlayer = null
-                        _speakingMessageId.value = null
-                        true
-                    }
-                    prepare()
-                    start()
-                }
-                mediaPlayer = player
-            }
+            playAudioFile(audioFile)
             true
         }.getOrDefault(false)
+    }
+
+    private suspend fun playAudioFile(file: File) = withContext(Dispatchers.Main) {
+        val player = MediaPlayer().apply {
+            setDataSource(file.absolutePath)
+            setOnCompletionListener {
+                it.release()
+                mediaPlayer = null
+                _speakingMessageId.value = null
+            }
+            setOnErrorListener { mp, _, _ ->
+                mp.release()
+                mediaPlayer = null
+                _speakingMessageId.value = null
+                true
+            }
+            prepare()
+            start()
+        }
+        mediaPlayer = player
     }
 
     private fun sanitizeForSpeech(raw: String): String {

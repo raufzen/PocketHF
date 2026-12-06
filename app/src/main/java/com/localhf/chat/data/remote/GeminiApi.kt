@@ -1,5 +1,6 @@
 package com.localhf.chat.data.remote
 
+import android.util.Base64
 import com.localhf.llama.ChatTurn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -21,13 +22,28 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+
+enum class GeminiCapability(val badge: String) {
+    TEXT("Text"),
+    THINKING("Thinking"),
+    IMAGE("Image"),
+    TTS("Voice/TTS")
+}
 
 @Serializable
 data class GeminiModelInfo(
-    val id: String, // e.g. "gemini-2.5-flash"
+    val id: String,
     val displayName: String,
-    val description: String = ""
+    val description: String = "",
+    val capability: GeminiCapability = GeminiCapability.TEXT
+)
+
+data class GeminiImageResult(
+    val text: String,
+    val imageBytes: ByteArray?,
+    val mimeType: String?
 )
 
 class GeminiQuotaException(val httpCode: Int, message: String) : IOException(message)
@@ -40,7 +56,7 @@ class GeminiApi(private val okHttpClient: OkHttpClient) {
     }
 
     suspend fun listAvailableModels(apiKey: String): List<GeminiModelInfo> = withContext(Dispatchers.IO) {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey.trim()}"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${apiKey.trim()}"
         val req = Request.Builder().url(url).get().build()
 
         okHttpClient.newCall(req).execute().use { resp ->
@@ -55,6 +71,16 @@ class GeminiApi(private val okHttpClient: OkHttpClient) {
         }
     }
 
+    fun detectCapability(id: String, displayName: String): GeminiCapability {
+        val lower = "$id $displayName".lowercase()
+        return when {
+            lower.contains("tts") -> GeminiCapability.TTS
+            lower.contains("image") || lower.contains("banana") -> GeminiCapability.IMAGE
+            lower.contains("thinking") || lower.contains("pro") -> GeminiCapability.THINKING
+            else -> GeminiCapability.TEXT
+        }
+    }
+
     fun parseModelsListJson(rawJson: String): List<GeminiModelInfo> {
         val root = json.parseToJsonElement(rawJson).jsonObject
         val modelsArray = root["models"]?.jsonArray ?: return emptyList()
@@ -66,19 +92,25 @@ class GeminiApi(private val okHttpClient: OkHttpClient) {
                 .orEmpty()
             if (!methods.contains("generateContent")) return@mapNotNull null
             val shortId = fullName.removePrefix("models/")
-            if (!shortId.startsWith("gemini", ignoreCase = true)) return@mapNotNull null
+            if (!shortId.startsWith("gemini", ignoreCase = true) && !shortId.contains("gemma", ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            val display = obj["displayName"]?.jsonPrimitive?.contentOrNull ?: shortId
+            val cap = detectCapability(shortId, display)
             GeminiModelInfo(
                 id = shortId,
-                displayName = obj["displayName"]?.jsonPrimitive?.contentOrNull ?: shortId,
-                description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                displayName = display,
+                description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                capability = cap
             )
         }.sortedWith(compareBy<GeminiModelInfo> {
             when {
-                it.id.contains("2.5-flash") -> 0
-                it.id.contains("2.0-flash") -> 1
-                it.id.contains("flash") -> 2
-                it.id.contains("pro") -> 3
-                else -> 4
+                it.id == "gemini-2.5-flash" -> 0
+                it.capability == GeminiCapability.TEXT -> 1
+                it.capability == GeminiCapability.THINKING -> 2
+                it.capability == GeminiCapability.IMAGE -> 3
+                it.capability == GeminiCapability.TTS -> 4
+                else -> 5
             }
         }.thenBy { it.id })
     }
@@ -91,7 +123,9 @@ class GeminiApi(private val okHttpClient: OkHttpClient) {
         userPrompt: String,
         temperature: Float,
         topP: Float,
-        maxTokens: Int
+        maxTokens: Int,
+        imageBase64: String? = null,
+        imageMimeType: String? = null
     ): Flow<String> = flow {
         val cleanModel = modelId.removePrefix("models/")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:streamGenerateContent?alt=sse&key=${apiKey.trim()}"
@@ -117,6 +151,14 @@ class GeminiApi(private val okHttpClient: OkHttpClient) {
                 add(buildJsonObject {
                     put("role", JsonPrimitive("user"))
                     put("parts", buildJsonArray {
+                        if (!imageBase64.isNullOrBlank() && !imageMimeType.isNullOrBlank()) {
+                            add(buildJsonObject {
+                                put("inlineData", buildJsonObject {
+                                    put("mimeType", JsonPrimitive(imageMimeType))
+                                    put("data", JsonPrimitive(imageBase64))
+                                })
+                            })
+                        }
                         add(buildJsonObject { put("text", JsonPrimitive(userPrompt)) })
                     })
                 })
@@ -156,6 +198,191 @@ class GeminiApi(private val okHttpClient: OkHttpClient) {
             }
         }
     }.flowOn(Dispatchers.IO)
+
+    suspend fun generateImage(
+        apiKey: String,
+        modelId: String,
+        prompt: String,
+        inputImageBase64: String? = null,
+        inputImageMimeType: String? = null
+    ): GeminiImageResult = withContext(Dispatchers.IO) {
+        val cleanModel = modelId.removePrefix("models/")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=${apiKey.trim()}"
+
+        val payload = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", JsonPrimitive("user"))
+                    put("parts", buildJsonArray {
+                        if (!inputImageBase64.isNullOrBlank() && !inputImageMimeType.isNullOrBlank()) {
+                            add(buildJsonObject {
+                                put("inlineData", buildJsonObject {
+                                    put("mimeType", JsonPrimitive(inputImageMimeType))
+                                    put("data", JsonPrimitive(inputImageBase64))
+                                })
+                            })
+                        }
+                        add(buildJsonObject { put("text", JsonPrimitive(prompt)) })
+                    })
+                })
+            })
+            put("generationConfig", buildJsonObject {
+                put("responseModalities", buildJsonArray {
+                    add(JsonPrimitive("TEXT"))
+                    add(JsonPrimitive("IMAGE"))
+                })
+            })
+        }
+
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = parseErrorMessage(body, "Gemini image generation failed (HTTP ${resp.code})")
+                if (resp.code == 429 || resp.code == 403 || msg.contains("quota", ignoreCase = true) || msg.contains("limit", ignoreCase = true)) {
+                    throw GeminiQuotaException(resp.code, msg)
+                }
+                throw IOException(msg)
+            }
+            parseImageResultJson(body)
+        }
+    }
+
+    suspend fun synthesizeSpeechWav(
+        apiKey: String,
+        modelId: String,
+        text: String,
+        voiceName: String = "Kore"
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val cleanModel = modelId.removePrefix("models/")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=${apiKey.trim()}"
+
+        val payload = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", JsonPrimitive("user"))
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", JsonPrimitive(text.take(3000))) })
+                    })
+                })
+            })
+            put("generationConfig", buildJsonObject {
+                put("responseModalities", buildJsonArray {
+                    add(JsonPrimitive("AUDIO"))
+                })
+                put("speechConfig", buildJsonObject {
+                    put("voiceConfig", buildJsonObject {
+                        put("prebuiltVoiceConfig", buildJsonObject {
+                            put("voiceName", JsonPrimitive(voiceName))
+                        })
+                    })
+                })
+            })
+        }
+
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = parseErrorMessage(body, "Gemini TTS failed (HTTP ${resp.code})")
+                if (resp.code == 429 || resp.code == 403 || msg.contains("quota", ignoreCase = true)) {
+                    throw GeminiQuotaException(resp.code, msg)
+                }
+                throw IOException(msg)
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            val parts = root["candidates"]?.jsonArray?.firstOrNull()
+                ?.jsonObject?.get("content")
+                ?.jsonObject?.get("parts")?.jsonArray
+                ?: throw IOException("No audio returned by Gemini TTS")
+
+            for (part in parts) {
+                val inline = part.jsonObject["inlineData"]?.jsonObject ?: continue
+                val dataB64 = inline["data"]?.jsonPrimitive?.contentOrNull ?: continue
+                val mime = inline["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val rawBytes = Base64.decode(dataB64, Base64.DEFAULT)
+                return@withContext if (mime.contains("wav", ignoreCase = true)) {
+                    rawBytes
+                } else {
+                    wrapPcm24kMonoInWav(rawBytes)
+                }
+            }
+            throw IOException("Audio inlineData missing from Gemini TTS response")
+        }
+    }
+
+    private fun parseImageResultJson(rawJson: String): GeminiImageResult {
+        val root = json.parseToJsonElement(rawJson).jsonObject
+        val parts = root["candidates"]?.jsonArray?.firstOrNull()
+            ?.jsonObject?.get("content")
+            ?.jsonObject?.get("parts")?.jsonArray
+            ?: return GeminiImageResult("No image output returned.", null, null)
+
+        val textSb = StringBuilder()
+        var imageBytes: ByteArray? = null
+        var mimeType: String? = null
+
+        for (part in parts) {
+            val obj = part.jsonObject
+            obj["text"]?.jsonPrimitive?.contentOrNull?.let {
+                if (textSb.isNotEmpty()) textSb.append('\n')
+                textSb.append(it)
+            }
+            val inline = obj["inlineData"]?.jsonObject
+            if (inline != null && imageBytes == null) {
+                val dataB64 = inline["data"]?.jsonPrimitive?.contentOrNull
+                val mime = inline["mimeType"]?.jsonPrimitive?.contentOrNull ?: "image/png"
+                if (!dataB64.isNullOrBlank()) {
+                    imageBytes = Base64.decode(dataB64, Base64.DEFAULT)
+                    mimeType = mime
+                }
+            }
+        }
+        return GeminiImageResult(
+            text = textSb.toString().ifBlank { if (imageBytes != null) "Generated image:" else "No response returned." },
+            imageBytes = imageBytes,
+            mimeType = mimeType
+        )
+    }
+
+    private fun wrapPcm24kMonoInWav(pcm: ByteArray, sampleRate: Int = 24000): ByteArray {
+        val byteRate = sampleRate * 2
+        val totalDataLen = pcm.size + 36
+        val out = ByteArrayOutputStream(44 + pcm.size)
+        fun writeIntLE(v: Int) {
+            out.write(v and 0xff)
+            out.write((v shr 8) and 0xff)
+            out.write((v shr 16) and 0xff)
+            out.write((v shr 24) and 0xff)
+        }
+        fun writeShortLE(v: Int) {
+            out.write(v and 0xff)
+            out.write((v shr 8) and 0xff)
+        }
+        out.write("RIFF".toByteArray())
+        writeIntLE(totalDataLen)
+        out.write("WAVE".toByteArray())
+        out.write("fmt ".toByteArray())
+        writeIntLE(16)
+        writeShortLE(1) // PCM
+        writeShortLE(1) // Mono
+        writeIntLE(sampleRate)
+        writeIntLE(byteRate)
+        writeShortLE(2) // Block align
+        writeShortLE(16) // Bits per sample
+        out.write("data".toByteArray())
+        writeIntLE(pcm.size)
+        out.write(pcm)
+        return out.toByteArray()
+    }
 
     fun extractTextFromSseChunk(rawJson: String): String {
         return runCatching {

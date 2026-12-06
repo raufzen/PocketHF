@@ -41,6 +41,7 @@ class PocketHfApp : Application() {
         voiceManager = VoiceManager(
             context = this,
             okHttpClient = huggingFaceApi.okHttpClient,
+            geminiApi = geminiApi,
             settingsDataStore = settingsDataStore
         )
         llamaEngine = LlamaEngine.getInstance(this)
@@ -51,11 +52,13 @@ class PocketHfApp : Application() {
             settingsDataStore = settingsDataStore
         )
         chatRepository = ChatRepository(
+            context = this,
             db = database,
             settingsDataStore = settingsDataStore,
             llamaEngine = llamaEngine,
             geminiApi = geminiApi,
-            voiceManager = voiceManager
+            voiceManager = voiceManager,
+            downloadManager = downloadManager
         )
         appUpdater = AppUpdater(
             context = this,

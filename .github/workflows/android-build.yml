@@ -61,20 +61,24 @@ jobs:
       - name: Build Debug & Release APKs
         run: ./gradlew assembleDebug assembleRelease --no-daemon
 
-      - name: Rename APK artifacts
+      - name: Rename APK artifacts with version
         run: |
+          VER=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VCODE=$(grep 'versionCode = ' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          echo "APP_VER=$VER" >> $GITHUB_ENV
+          echo "APP_VCODE=$VCODE" >> $GITHUB_ENV
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/PocketHF-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "artifacts/PocketHF-v${VER}-debug.apk"
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk artifacts/PocketHF-release.apk
+            cp app/build/outputs/apk/release/app-release.apk "artifacts/PocketHF-v${VER}-release.apk"
           elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp app/build/outputs/apk/release/app-release-unsigned.apk artifacts/PocketHF-release-unsigned.apk
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "artifacts/PocketHF-v${VER}-release-unsigned.apk"
           fi
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: PocketHF-APKs
+          name: PocketHF-v${{ env.APP_VER }}-APKs
           path: artifacts/*.apk
 
       - name: Publish GitHub Release on tag or version bump
@@ -82,14 +86,27 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          TAG="v${{ env.APP_VER }}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
-          else
-            VER=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v$VER"
           fi
+          NOTES_FILE="$RUNNER_TEMP/release_notes.md"
+          python3 - <<'PYEOF'
+          import os, re
+          ver = os.environ["APP_VER"]
+          vcode = os.environ["APP_VCODE"]
+          notes_path = os.path.join(os.environ["RUNNER_TEMP"], "release_notes.md")
+          body = f"### PocketHF v{ver} (Build {vcode})\n\nLatest Android build."
+          if os.path.exists("CHANGELOG.md"):
+              text = open("CHANGELOG.md", encoding="utf-8").read()
+              m = re.search(rf"## v{re.escape(ver)}\n(.*?)(?=\n## |\Z)", text, re.S)
+              if m:
+                  body = f"### What's New in v{ver} (Build {vcode})\n\n" + m.group(1).strip()
+          with open(notes_path, "w", encoding="utf-8") as f:
+              f.write(body)
+          PYEOF
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" artifacts/*.apk --title "$TAG" --generate-notes
+            gh release create "$TAG" artifacts/*.apk --title "PocketHF $TAG (Build ${{ env.APP_VCODE }})" --notes-file "$NOTES_FILE"
           else
             echo "Release $TAG already exists; skipping."
           fi

@@ -1,0 +1,17 @@
+# Changelog
+
+## v1.0.4
+- **Full Gemini Model Catalog**: Displays all 30+ loaded Google AI Studio models with search and category badges (`Text`, `Thinking`, `Image`, `TTS`), fixing the previous 6/8 item cap and UI text wrapping.
+- **Gemini Image Generation (Nano Banana / Nano Banana 2)**: Generate AI images directly in chat using `gemini-2.5-flash-image` and `gemini-3.1-flash-image`, attach photos for Vision/editing, and save images to your gallery.
+- **Gemini Cloud Voice (TTS) + Voice Selection**: Added native `gemini-2.5-flash-preview-tts` voice synthesis (`Kore`, `Puck`, `Aoede`, `Charon`, `Fenrir`) alongside ElevenLabs and free Offline Android TTS.
+- **Import & Auto-Detect Local GGUF Models**: Automatically scans the app models folder for manually restored `.gguf` files and adds an **Import Local `.gguf`** file picker in the Models tab.
+- **Versioned APK Filenames & Structured Changelog**: GitHub Releases now attach `PocketHF-v<version>-release.apk` with full release notes.
+
+## v1.0.3
+- Added **Voice Input (Mic)** and **Text-to-Speech (TTS)** with Offline Android TTS + optional ElevenLabs API.
+- Added **Google AI Studio (Gemini)** multi-key support with automatic rate-limit failover and shared chat history.
+- Added low-end device guidance for image models and automatic GitHub Release publishing on `main`.
+
+## v1.0.2
+- Added in-app GitHub Releases auto-updater (**Update Now** / **Update Later**) with consistent Release Keystore signing.
+- Added code block cards and inline formatting in chat messages.

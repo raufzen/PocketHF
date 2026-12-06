@@ -1,5 +1,9 @@
 package com.localhf.chat.data.repository
 
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
+import com.localhf.chat.data.download.ModelDownloadManager
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppDatabase
 import com.localhf.chat.data.local.AppSettings
@@ -8,6 +12,8 @@ import com.localhf.chat.data.local.LocalModelEntity
 import com.localhf.chat.data.local.MessageEntity
 import com.localhf.chat.data.local.SettingsDataStore
 import com.localhf.chat.data.remote.GeminiApi
+import com.localhf.chat.data.remote.GeminiCapability
+import com.localhf.chat.data.remote.GeminiImageResult
 import com.localhf.chat.data.remote.GeminiModelInfo
 import com.localhf.chat.data.remote.GeminiQuotaException
 import com.localhf.chat.data.voice.VoiceManager
@@ -16,22 +22,27 @@ import com.localhf.llama.EngineState
 import com.localhf.llama.GenerationConfig
 import com.localhf.llama.LlamaEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 class GeminiAllKeysExhaustedException(message: String) : IOException(message)
 
 class ChatRepository(
+    private val context: Context,
     private val db: AppDatabase,
     private val settingsDataStore: SettingsDataStore,
     private val llamaEngine: LlamaEngine,
     private val geminiApi: GeminiApi,
-    private val voiceManager: VoiceManager
+    private val voiceManager: VoiceManager,
+    private val downloadManager: ModelDownloadManager
 ) {
     private val conversationDao = db.conversationDao()
     private val messageDao = db.messageDao()
@@ -73,7 +84,10 @@ class ChatRepository(
         conversationDao.deleteById(id)
     }
 
+    suspend fun syncLocalModelsFromDisk(): Int = downloadManager.syncLocalModelsFromDisk()
+
     suspend fun restoreSavedActiveModelIfAvailable() {
+        downloadManager.syncLocalModelsFromDisk()
         val prefs = settingsDataStore.settingsFlow.first()
         if (prefs.geminiApiKeys.isNotEmpty()) {
             runCatching { refreshGeminiModels() }
@@ -158,7 +172,8 @@ class ChatRepository(
 
     suspend fun sendMessageAndStream(
         conversationId: Long,
-        userText: String
+        userText: String,
+        attachedImageUri: Uri? = null
     ) {
         val prefs = settingsDataStore.settingsFlow.first()
         val useGemini = prefs.activeProvider == AiProvider.GEMINI && prefs.geminiApiKeys.isNotEmpty()
@@ -171,6 +186,7 @@ class ChatRepository(
             local.displayName
         }
 
+        val userImageData = attachedImageUri?.let { readAndSaveUserImage(it) }
         val priorMessages = messageDao.getByConversation(conversationId)
         val turns = priorMessages.map { ChatTurn(role = it.role, content = it.content) }
 
@@ -181,7 +197,6 @@ class ChatRepository(
                 syncedSystemPrompt = prefs.systemPrompt
             }
         } else {
-            // Ensure local KV cache is marked stale since Gemini added turns
             syncedConversationId = null
         }
 
@@ -199,7 +214,8 @@ class ChatRepository(
             MessageEntity(
                 conversationId = conversationId,
                 role = "user",
-                content = cleanUserText
+                content = cleanUserText,
+                imagePath = userImageData?.savedPath
             )
         )
         val assistantMsgId = messageDao.insert(
@@ -215,24 +231,48 @@ class ChatRepository(
         var chunkCount = 0
         val startMs = System.currentTimeMillis()
         var lastDbUpdateMs = startMs
+        var generatedImagePath: String? = null
 
         try {
             if (useGemini) {
                 _isCloudGenerating.value = true
-                streamGeminiWithKeyRotation(
-                    prefs = prefs,
-                    history = turns,
-                    userText = cleanUserText,
-                    onChunk = { chunk ->
-                        sb.append(chunk)
-                        chunkCount++
-                        val now = System.currentTimeMillis()
-                        if (now - lastDbUpdateMs >= 80L) {
-                            messageDao.updateContent(assistantMsgId, sb.toString())
-                            lastDbUpdateMs = now
+                val capability = geminiApi.detectCapability(prefs.activeGeminiModel, prefs.activeGeminiModel)
+                when (capability) {
+                    GeminiCapability.IMAGE -> {
+                        val imgRes = generateGeminiImageWithRotation(
+                            prefs = prefs,
+                            prompt = cleanUserText,
+                            inputImageBase64 = userImageData?.base64,
+                            inputImageMimeType = userImageData?.mimeType
+                        )
+                        sb.append(imgRes.text)
+                        if (imgRes.imageBytes != null) {
+                            generatedImagePath = saveGeneratedImage(assistantMsgId, imgRes.imageBytes, imgRes.mimeType)
                         }
                     }
-                )
+                    GeminiCapability.TTS -> {
+                        sb.append(cleanUserText)
+                        voiceManager.speak(assistantMsgId, cleanUserText, forceGeminiTtsModel = prefs.activeGeminiModel)
+                    }
+                    else -> {
+                        streamGeminiWithKeyRotation(
+                            prefs = prefs,
+                            history = turns,
+                            userText = cleanUserText,
+                            imageBase64 = userImageData?.base64,
+                            imageMimeType = userImageData?.mimeType,
+                            onChunk = { chunk ->
+                                sb.append(chunk)
+                                chunkCount++
+                                val now = System.currentTimeMillis()
+                                if (now - lastDbUpdateMs >= 80L) {
+                                    messageDao.updateOutput(assistantMsgId, sb.toString())
+                                    lastDbUpdateMs = now
+                                }
+                            }
+                        )
+                    }
+                }
             } else {
                 llamaEngine.updateSampling(prefs.temperature, prefs.topP)
                 llamaEngine.generateResponse(cleanUserText, prefs.maxTokens).collect { chunk ->
@@ -240,7 +280,7 @@ class ChatRepository(
                     chunkCount++
                     val now = System.currentTimeMillis()
                     if (now - lastDbUpdateMs >= 80L) {
-                        messageDao.updateContent(assistantMsgId, sb.toString())
+                        messageDao.updateOutput(assistantMsgId, sb.toString())
                         lastDbUpdateMs = now
                     }
                 }
@@ -249,19 +289,21 @@ class ChatRepository(
             val elapsedSec = ((System.currentTimeMillis() - startMs).coerceAtLeast(1L)) / 1000f
             val tps = if (!useGemini && chunkCount > 0) chunkCount / elapsedSec else null
             val finalText = sb.toString().trimEnd().ifEmpty { "(Stopped before output)" }
-            messageDao.updateContent(assistantMsgId, finalText, tps)
+            messageDao.updateOutput(assistantMsgId, finalText, tps, generatedImagePath)
             conversationDao.touch(conversationId)
 
-            if (prefs.autoSpeakReplies && finalText != "(Stopped before output)") {
+            if (prefs.autoSpeakReplies && finalText != "(Stopped before output)" &&
+                geminiApi.detectCapability(prefs.activeGeminiModel, prefs.activeGeminiModel) != GeminiCapability.TTS
+            ) {
                 voiceManager.speak(assistantMsgId, finalText)
             }
         } catch (e: CancellationException) {
             val partial = sb.toString().trimEnd().ifEmpty { "(Stopped)" }
-            messageDao.updateContent(assistantMsgId, partial)
+            messageDao.updateOutput(assistantMsgId, partial)
             throw e
         } catch (t: Throwable) {
             if (sb.isNotEmpty()) {
-                messageDao.updateContent(assistantMsgId, sb.toString())
+                messageDao.updateOutput(assistantMsgId, sb.toString(), null, generatedImagePath)
             } else {
                 messageDao.deleteById(assistantMsgId)
             }
@@ -271,10 +313,71 @@ class ChatRepository(
         }
     }
 
+    private data class SavedUserImage(val savedPath: String, val base64: String, val mimeType: String)
+
+    private suspend fun readAndSaveUserImage(uri: Uri): SavedUserImage? = withContext(Dispatchers.IO) {
+        runCatching {
+            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+            val dir = File(context.filesDir, "chat_images").apply { if (!exists()) mkdirs() }
+            val ext = if (mime.contains("png")) "png" else "jpg"
+            val outFile = File(dir, "user_${System.currentTimeMillis()}.$ext")
+            FileOutputStream(outFile).use { it.write(bytes) }
+            SavedUserImage(
+                savedPath = outFile.absolutePath,
+                base64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                mimeType = mime
+            )
+        }.getOrNull()
+    }
+
+    private suspend fun saveGeneratedImage(msgId: Long, bytes: ByteArray, mimeType: String?): String =
+        withContext(Dispatchers.IO) {
+            val dir = File(context.filesDir, "chat_images").apply { if (!exists()) mkdirs() }
+            val ext = if (mimeType?.contains("png") == true) "png" else "jpg"
+            val outFile = File(dir, "gen_${msgId}_${System.currentTimeMillis()}.$ext")
+            FileOutputStream(outFile).use { it.write(bytes) }
+            outFile.absolutePath
+        }
+
+    private suspend fun generateGeminiImageWithRotation(
+        prefs: AppSettings,
+        prompt: String,
+        inputImageBase64: String?,
+        inputImageMimeType: String?
+    ): GeminiImageResult {
+        val keys = prefs.geminiApiKeys
+        val orderedIndices = (0 until keys.size).map { (prefs.activeGeminiKeyIndex + it) % keys.size }
+        var lastQuotaError: GeminiQuotaException? = null
+
+        for (idx in orderedIndices) {
+            try {
+                if (idx != prefs.activeGeminiKeyIndex) {
+                    settingsDataStore.setActiveGeminiKeyIndex(idx)
+                }
+                return geminiApi.generateImage(
+                    apiKey = keys[idx],
+                    modelId = prefs.activeGeminiModel,
+                    prompt = prompt,
+                    inputImageBase64 = inputImageBase64,
+                    inputImageMimeType = inputImageMimeType
+                )
+            } catch (q: GeminiQuotaException) {
+                lastQuotaError = q
+            }
+        }
+        throw GeminiAllKeysExhaustedException(
+            "Google Gemini API limit/quota reached across all ${keys.size} saved key(s). " +
+                "Please add another free API key in Settings → Google Gemini API. (${lastQuotaError?.message.orEmpty()})"
+        )
+    }
+
     private suspend fun streamGeminiWithKeyRotation(
         prefs: AppSettings,
         history: List<ChatTurn>,
         userText: String,
+        imageBase64: String?,
+        imageMimeType: String?,
         onChunk: suspend (String) -> Unit
     ) {
         val keys = prefs.geminiApiKeys
@@ -294,7 +397,9 @@ class ChatRepository(
                     userPrompt = userText,
                     temperature = prefs.temperature,
                     topP = prefs.topP,
-                    maxTokens = prefs.maxTokens
+                    maxTokens = prefs.maxTokens,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType
                 ).collect { onChunk(it) }
                 return
             } catch (q: GeminiQuotaException) {

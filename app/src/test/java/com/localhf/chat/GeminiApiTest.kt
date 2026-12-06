@@ -1,6 +1,7 @@
 package com.localhf.chat
 
 import com.localhf.chat.data.remote.GeminiApi
+import com.localhf.chat.data.remote.GeminiCapability
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -8,7 +9,7 @@ import org.junit.Test
 class GeminiApiTest {
 
     @Test
-    fun `parseModelsListJson filters generateContent gemini models`() {
+    fun `parseModelsListJson filters generateContent models and detects capabilities`() {
         val sampleJson = """
             {
               "models": [
@@ -23,8 +24,13 @@ class GeminiApiTest {
                   "supportedGenerationMethods": ["generateContent", "countTokens"]
                 },
                 {
-                  "name": "models/gemini-2.0-flash",
-                  "displayName": "Gemini 2.0 Flash",
+                  "name": "models/gemini-2.5-flash-image",
+                  "displayName": "Nano Banana",
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-2.5-flash-preview-tts",
+                  "displayName": "Gemini 2.5 Flash Preview TTS",
                   "supportedGenerationMethods": ["generateContent"]
                 }
               ]
@@ -33,9 +39,13 @@ class GeminiApiTest {
 
         val api = GeminiApi(OkHttpClient())
         val models = api.parseModelsListJson(sampleJson)
-        assertEquals(2, models.size)
+        assertEquals(3, models.size)
         assertEquals("gemini-2.5-flash", models[0].id)
-        assertEquals("gemini-2.0-flash", models[1].id)
+        assertEquals(GeminiCapability.TEXT, models[0].capability)
+        assertEquals("gemini-2.5-flash-image", models[1].id)
+        assertEquals(GeminiCapability.IMAGE, models[1].capability)
+        assertEquals("gemini-2.5-flash-preview-tts", models[2].id)
+        assertEquals(GeminiCapability.TTS, models[2].capability)
     }
 
     @Test

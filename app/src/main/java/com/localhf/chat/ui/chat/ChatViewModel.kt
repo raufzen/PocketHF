@@ -1,6 +1,7 @@
 package com.localhf.chat.ui.chat
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
@@ -53,6 +54,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _inputText = MutableStateFlow("")
     val inputText: StateFlow<String> = _inputText.asStateFlow()
 
+    private val _attachedImageUri = MutableStateFlow<Uri?>(null)
+    val attachedImageUri: StateFlow<Uri?> = _attachedImageUri.asStateFlow()
+
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
@@ -75,6 +79,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateInput(text: String) {
         _inputText.value = text
+    }
+
+    fun attachImage(uri: Uri?) {
+        _attachedImageUri.value = uri
     }
 
     fun clearError() {
@@ -146,17 +154,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendMessage(overridePrompt: String? = null) {
         val text = (overridePrompt ?: _inputText.value).trim()
-        if (text.isEmpty()) return
+        val imageUri = if (overridePrompt == null) _attachedImageUri.value else null
+        if (text.isEmpty() && imageUri == null) return
         if (generationJob?.isActive == true) return
 
         val convId = _currentConversationId.value ?: return
         if (overridePrompt == null) {
             _inputText.value = ""
+            _attachedImageUri.value = null
         }
 
+        val effectivePrompt = text.ifEmpty { "Describe or edit this image." }
         generationJob = viewModelScope.launch {
             try {
-                repository.sendMessageAndStream(convId, text)
+                repository.sendMessageAndStream(convId, effectivePrompt, imageUri)
             } catch (_: CancellationException) {
                 // Stopped by user
             } catch (q: GeminiAllKeysExhaustedException) {

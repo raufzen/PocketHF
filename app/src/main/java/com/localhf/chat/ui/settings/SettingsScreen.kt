@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -55,7 +59,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.BuildConfig
+import com.localhf.chat.data.local.AppSettings
+import com.localhf.chat.data.local.TtsEngine
 import com.localhf.chat.data.model.HfModelUtils
+import com.localhf.chat.data.remote.GeminiCapability
 import com.localhf.chat.ui.update.UpdateUiState
 import com.localhf.chat.ui.update.UpdateViewModel
 import kotlinx.coroutines.launch
@@ -84,6 +91,9 @@ fun SettingsScreen(
 
     var newGeminiKeyInput by remember { mutableStateOf("") }
     var showGeminiGuide by remember { mutableStateOf(false) }
+    var showAllGeminiModels by remember { mutableStateOf(false) }
+    var geminiFilterQuery by remember { mutableStateOf("") }
+    var geminiCatFilter by remember { mutableStateOf<GeminiCapability?>(null) }
 
     var elevenLabsKeyInput by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
     var elevenLabsVoiceInput by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
@@ -177,9 +187,10 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Google AI Studio (Gemini) API",
+                                text = "Google AI Studio (Gemini)",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = { showGeminiGuide = !showGeminiGuide }) {
                                 Text(if (showGeminiGuide) "Hide Guide" else "How to get key")
@@ -191,7 +202,7 @@ fun SettingsScreen(
                             }
                         }
                         Text(
-                            text = "Add free Google AI Studio API key(s) to load Gemini models with the same chat history. Add multiple keys for automatic failover when one hits its rate limit!",
+                            text = "Add free Google AI Studio API key(s) for Text, Thinking, Nano Banana Image Generation, and Gemini TTS Voice. Multiple keys auto-rotate when one hits its rate limit!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -209,8 +220,8 @@ fun SettingsScreen(
                                     Text(
                                         text = "1. Open https://aistudio.google.com/apikey in Chrome\n" +
                                             "2. Sign in with Google and tap 'Create API key'\n" +
-                                            "3. Copy the key (starts with AIza...) and paste it below\n" +
-                                            "4. If one key hits its free quota/limit, create/add a 2nd key here—PocketHF automatically switches keys without losing chat history!",
+                                            "3. Copy the key and paste it below\n" +
+                                            "4. If one key hits its free quota/limit, add a 2nd key here—PocketHF automatically rotates keys while keeping your chat history!",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -226,7 +237,7 @@ fun SettingsScreen(
                                 value = newGeminiKeyInput,
                                 onValueChange = { newGeminiKeyInput = it },
                                 modifier = Modifier.weight(1f),
-                                label = { Text("Paste Gemini API key (AIza…)") },
+                                label = { Text("Paste Gemini API key") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation()
                             )
@@ -283,7 +294,7 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Active Gemini Model: ${settings.activeGeminiModel}",
+                                    text = "Active: ${settings.activeGeminiModel}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
@@ -297,13 +308,73 @@ fun SettingsScreen(
                             }
 
                             if (geminiModels.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Available Gemini Models (${geminiModels.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    TextButton(onClick = { showAllGeminiModels = !showAllGeminiModels }) {
+                                        Text(if (showAllGeminiModels) "Collapse" else "Show All (${geminiModels.size})")
+                                    }
+                                }
+
+                                if (showAllGeminiModels) {
+                                    OutlinedTextField(
+                                        value = geminiFilterQuery,
+                                        onValueChange = { geminiFilterQuery = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = { Text("Search models (e.g. image, tts, flash)…") },
+                                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                }
+
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    item {
+                                        FilterChip(
+                                            selected = geminiCatFilter == null,
+                                            onClick = { geminiCatFilter = null },
+                                            label = { Text("All (${geminiModels.size})") }
+                                        )
+                                    }
+                                    items(GeminiCapability.entries) { cap ->
+                                        val count = geminiModels.count { it.capability == cap }
+                                        if (count > 0) {
+                                            FilterChip(
+                                                selected = geminiCatFilter == cap,
+                                                onClick = {
+                                                    geminiCatFilter = if (geminiCatFilter == cap) null else cap
+                                                    showAllGeminiModels = true
+                                                },
+                                                label = { Text("${cap.badge} ($count)") }
+                                            )
+                                        }
+                                    }
+                                }
                                 Spacer(Modifier.height(6.dp))
-                                geminiModels.take(6).forEach { model ->
+
+                                val filteredModels = geminiModels.filter { m ->
+                                    val catOk = geminiCatFilter == null || m.capability == geminiCatFilter
+                                    val qOk = geminiFilterQuery.isBlank() ||
+                                        m.displayName.contains(geminiFilterQuery, true) ||
+                                        m.id.contains(geminiFilterQuery, true)
+                                    catOk && qOk
+                                }
+                                val toRender = if (showAllGeminiModels) filteredModels else filteredModels.take(8)
+                                toRender.forEach { model ->
                                     FilterChip(
                                         selected = settings.activeGeminiModel == model.id,
                                         onClick = { viewModel.selectGeminiModel(model.id) },
-                                        label = { Text("${model.displayName} (${model.id})") },
-                                        modifier = Modifier.padding(end = 6.dp)
+                                        label = { Text("[${model.capability.badge}] ${model.displayName} (${model.id})") },
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
@@ -323,7 +394,7 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Uses Android's built-in offline TTS for free. Optionally add an ElevenLabs API key for ultra-natural cloud voices.",
+                            text = "Supports Google Gemini TTS (gemini-2.5-flash-preview-tts), ElevenLabs, and free Offline Android TTS.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -347,6 +418,33 @@ fun SettingsScreen(
                                 onCheckedChange = { viewModel.setAutoSpeakReplies(it) }
                             )
                         }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text("Preferred Voice Engine:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(TtsEngine.entries) { eng ->
+                                FilterChip(
+                                    selected = settings.ttsEngine == eng,
+                                    onClick = { viewModel.setTtsEngine(eng) },
+                                    label = { Text(eng.label) }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text("Gemini TTS Voice:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(AppSettings.GEMINI_VOICES) { voice ->
+                                FilterChip(
+                                    selected = settings.geminiTtsVoice == voice,
+                                    onClick = { viewModel.setGeminiTtsConfig(settings.geminiTtsModel, voice) },
+                                    label = { Text(voice) }
+                                )
+                            }
+                        }
+
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(
                             value = elevenLabsKeyInput,
@@ -379,7 +477,7 @@ fun SettingsScreen(
                                 scope.launch { snackbarHostState.showSnackbar("Voice settings saved") }
                             }
                         ) {
-                            Text("Save Voice Settings")
+                            Text("Save ElevenLabs Settings")
                         }
                     }
                 }
