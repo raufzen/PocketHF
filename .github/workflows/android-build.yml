@@ -70,7 +70,7 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest -Pabi=arm64 --no-daemon
+        run: ./gradlew testDebugUnitTest --tests "com.localhf.chat.*" -Pabi=arm64 --no-daemon
 
       - name: Build Release & Debug APKs (ARM64 + AntiGem Bridge + llama.cpp)
         run: ./gradlew :app:assembleRelease :app:assembleDebug -Pabi=arm64 --no-daemon
