@@ -2,8 +2,11 @@ package com.localhf.chat.ui.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,13 +26,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -37,6 +42,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -73,10 +79,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.BuildConfig
+import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.data.local.TtsEngine
 import com.localhf.chat.data.model.HfModelUtils
 import com.localhf.chat.data.remote.GeminiCapability
+import com.localhf.chat.data.remote.RemoteModelOption
+import com.localhf.chat.ui.profile.ProfileAvatar
+import com.localhf.chat.ui.profile.ProfileDetailDialog
 import com.localhf.chat.ui.theme.BuiltInPocketThemes
 import com.localhf.chat.ui.theme.LocalPocketColors
 import com.localhf.chat.ui.update.UpdateUiState
@@ -88,7 +98,9 @@ import kotlin.math.roundToInt
 private enum class SettingsPage(val title: String) {
     MAIN("Settings"),
     THEMES("Themes & Appearance"),
+    PROVIDERS("AI Engines & Agent Harnesses"),
     GEMINI("Google AI Studio (Gemini)"),
+    JARVIS("Jarvis Voice Assistant"),
     HUGGINGFACE("Hugging Face Hub"),
     VOICE("Voice & Hands-Free TTS"),
     INFERENCE("Inference & System Prompt"),
@@ -100,20 +112,26 @@ private enum class SettingsPage(val title: String) {
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    updateViewModel: UpdateViewModel
+    updateViewModel: UpdateViewModel,
+    onOpenJarvis: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val nativeInfo by viewModel.nativeInfo.collectAsStateWithLifecycle()
     val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
     val geminiModels by viewModel.geminiModels.collectAsStateWithLifecycle()
+    val codexModels by viewModel.codexModels.collectAsStateWithLifecycle()
+    val claudeModels by viewModel.claudeModels.collectAsStateWithLifecycle()
+    val openCodeModels by viewModel.openCodeModels.collectAsStateWithLifecycle()
     val geminiLoading by viewModel.geminiLoading.collectAsStateWithLifecycle()
     val geminiFeedback by viewModel.geminiFeedback.collectAsStateWithLifecycle()
+    val showGeminiWizard by viewModel.showGeminiWizard.collectAsStateWithLifecycle()
 
     val pColors = LocalPocketColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var currentPage by remember { mutableStateOf(SettingsPage.MAIN) }
     var showClearChatsConfirm by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
 
     BackHandler(enabled = currentPage != SettingsPage.MAIN) {
         currentPage = SettingsPage.MAIN
@@ -157,73 +175,121 @@ fun SettingsScreen(
                     if (pColors.isDark) settings.darkThemeId else settings.lightThemeId,
                     pColors.isDark
                 )
-                SettingsRowList(
-                    cardBg = pColors.card,
-                    modifier = modifier,
-                    groups = listOf(
-                        listOf(
-                            SettingsRowItem(
-                                icon = Icons.Default.Palette,
-                                tint = pColors.accentAlt,
-                                title = "Themes & Appearance",
-                                value = "${activeThemeSpec.name} (${settings.themeMode.lowercase()})",
-                                valueColor = pColors.primary,
-                                onClick = { currentPage = SettingsPage.THEMES }
-                            )
-                        ),
-                        listOf(
-                            SettingsRowItem(
-                                icon = Icons.Default.AutoAwesome,
-                                tint = pColors.info,
-                                title = "Google AI Studio (Gemini)",
-                                value = if (settings.geminiApiKeys.isEmpty()) "Not configured"
-                                else "${settings.geminiApiKeys.size} key(s) • ${geminiModels.size} models",
-                                valueColor = if (settings.geminiApiKeys.isNotEmpty()) pColors.success else null,
-                                onClick = { currentPage = SettingsPage.GEMINI }
+                Column(modifier = modifier) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = pColors.card),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clickable { showProfileDialog = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ProfileAvatar(settings.userAvatarPath, settings.userName, sizeDp = 46)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(settings.userName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = pColors.textPrimary)
+                                Text("${settings.userHandle} • ${settings.userBio}", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
+                            }
+                            TextButton(onClick = { showProfileDialog = true }) { Text("Edit") }
+                        }
+                    }
+
+                    SettingsRowList(
+                        cardBg = pColors.card,
+                        modifier = Modifier.weight(1f),
+                        groups = listOf(
+                            listOf(
+                                SettingsRowItem(
+                                    icon = Icons.Default.Palette,
+                                    tint = pColors.accentAlt,
+                                    title = "Themes & Appearance",
+                                    value = "${activeThemeSpec.name} (${settings.themeMode.lowercase()})",
+                                    valueColor = pColors.primary,
+                                    onClick = { currentPage = SettingsPage.THEMES }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.Person,
+                                    tint = pColors.info,
+                                    title = "Profile & Global Context",
+                                    value = if (settings.globalContext.isBlank()) "Default" else "Configured",
+                                    onClick = { showProfileDialog = true }
+                                )
                             ),
-                            SettingsRowItem(
-                                icon = Icons.Default.Key,
-                                tint = pColors.warning,
-                                title = "Hugging Face Token",
-                                value = if (settings.hfToken.isBlank()) "Optional" else "Saved",
-                                valueColor = if (settings.hfToken.isNotBlank()) pColors.success else null,
-                                onClick = { currentPage = SettingsPage.HUGGINGFACE }
+                            listOf(
+                                SettingsRowItem(
+                                    icon = Icons.Default.Hub,
+                                    tint = pColors.primary,
+                                    title = "AI Engines & Harnesses",
+                                    value = settings.activeProvider.badge,
+                                    valueColor = pColors.success,
+                                    onClick = { currentPage = SettingsPage.PROVIDERS }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.AutoAwesome,
+                                    tint = pColors.info,
+                                    title = "Google AI Studio (Gemini)",
+                                    value = if (settings.geminiApiKeys.isEmpty()) "Not configured"
+                                    else "${settings.geminiApiKeys.size} key(s) • ${geminiModels.size} models",
+                                    valueColor = if (settings.geminiApiKeys.isNotEmpty()) pColors.success else null,
+                                    onClick = { currentPage = SettingsPage.GEMINI }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.GraphicEq,
+                                    tint = pColors.accentAlt,
+                                    title = "Jarvis Voice Assistant",
+                                    value = if (settings.jarvisEnabled) "Enabled" else "Off",
+                                    valueColor = if (settings.jarvisEnabled) pColors.success else null,
+                                    onClick = { currentPage = SettingsPage.JARVIS }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.Key,
+                                    tint = pColors.warning,
+                                    title = "Hugging Face Token",
+                                    value = if (settings.hfToken.isBlank()) "Optional" else "Saved",
+                                    valueColor = if (settings.hfToken.isNotBlank()) pColors.success else null,
+                                    onClick = { currentPage = SettingsPage.HUGGINGFACE }
+                                )
                             ),
-                            SettingsRowItem(
-                                icon = Icons.Default.RecordVoiceOver,
-                                tint = pColors.primary,
-                                title = "Voice & Hands-Free TTS",
-                                value = if (settings.autoSpeakReplies) "Auto-Read On" else settings.ttsEngine.name,
-                                valueColor = if (settings.autoSpeakReplies) pColors.success else null,
-                                onClick = { currentPage = SettingsPage.VOICE }
+                            listOf(
+                                SettingsRowItem(
+                                    icon = Icons.Default.RecordVoiceOver,
+                                    tint = pColors.primary,
+                                    title = "Voice & Hands-Free TTS",
+                                    value = if (settings.autoSpeakReplies) "Auto-Read On" else settings.ttsEngine.name,
+                                    valueColor = if (settings.autoSpeakReplies) pColors.success else null,
+                                    onClick = { currentPage = SettingsPage.VOICE }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.Tune,
+                                    tint = pColors.success,
+                                    title = "Inference & System Prompt",
+                                    value = "T=${String.format(Locale.US, "%.1f", settings.temperature)} • ${settings.contextSize}",
+                                    onClick = { currentPage = SettingsPage.INFERENCE }
+                                )
                             ),
-                            SettingsRowItem(
-                                icon = Icons.Default.Tune,
-                                tint = pColors.success,
-                                title = "Inference & System Prompt",
-                                value = "T=${String.format(Locale.US, "%.1f", settings.temperature)} • ${settings.contextSize}",
-                                onClick = { currentPage = SettingsPage.INFERENCE }
-                            )
-                        ),
-                        listOf(
-                            SettingsRowItem(
-                                icon = Icons.Default.SystemUpdate,
-                                tint = pColors.info,
-                                title = "Updates & Changelog",
-                                value = "v${BuildConfig.VERSION_NAME}",
-                                valueColor = pColors.success,
-                                onClick = { currentPage = SettingsPage.UPDATES }
-                            ),
-                            SettingsRowItem(
-                                icon = Icons.Default.Memory,
-                                tint = pColors.textSecondary,
-                                title = "Device & Data",
-                                value = "${HfModelUtils.formatBytes(viewModel.freeStorageBytes)} free",
-                                onClick = { currentPage = SettingsPage.DIAGNOSTICS }
+                            listOf(
+                                SettingsRowItem(
+                                    icon = Icons.Default.SystemUpdate,
+                                    tint = pColors.info,
+                                    title = "Updates & Changelog",
+                                    value = "v${BuildConfig.VERSION_NAME}",
+                                    valueColor = pColors.success,
+                                    onClick = { currentPage = SettingsPage.UPDATES }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.Memory,
+                                    tint = pColors.textSecondary,
+                                    title = "Device & Data",
+                                    value = "${HfModelUtils.formatBytes(viewModel.freeStorageBytes)} free",
+                                    onClick = { currentPage = SettingsPage.DIAGNOSTICS }
+                                )
                             )
                         )
                     )
-                )
+                }
             }
 
             SettingsPage.THEMES -> {
@@ -258,17 +324,45 @@ fun SettingsScreen(
                 }
             }
 
+            SettingsPage.PROVIDERS -> {
+                ProvidersAndHarnessesSubPage(
+                    modifier = modifier,
+                    settings = settings,
+                    codexModels = codexModels,
+                    claudeModels = claudeModels,
+                    openCodeModels = openCodeModels,
+                    loading = geminiLoading,
+                    onSwitchProvider = viewModel::switchProvider,
+                    onToggleAgentMode = viewModel::setAgentModeEnabled,
+                    onToggleAutoSafeTools = viewModel::setAutoApproveSafeTools,
+                    onSaveCodex = viewModel::saveCodexAndFetchModels,
+                    onSaveClaude = viewModel::saveClaudeAndFetchModels,
+                    onSaveOpenCode = viewModel::saveOpenCodeAndFetchModels
+                )
+            }
+
             SettingsPage.GEMINI -> {
                 GeminiSettingsSubPage(
                     modifier = modifier,
                     settings = settings,
                     geminiModels = geminiModels,
                     geminiLoading = geminiLoading,
-                    onAddKey = viewModel::addGeminiKeyAndFetchModels,
+                    onAddKey = { viewModel.addGeminiKeyAndFetchModels(it, launchWizardOnSuccess = true) },
                     onSelectKey = viewModel::selectGeminiKey,
                     onRemoveKey = viewModel::removeGeminiKey,
                     onRefreshModels = viewModel::refreshGeminiModels,
-                    onSelectModel = viewModel::selectGeminiModel
+                    onSelectModel = viewModel::selectGeminiModel,
+                    onOpenWizard = viewModel::openGeminiWizard,
+                    onSwitchProvider = viewModel::switchProvider
+                )
+            }
+
+            SettingsPage.JARVIS -> {
+                JarvisSettingsSubPage(
+                    modifier = modifier,
+                    settings = settings,
+                    onSaveJarvis = viewModel::saveJarvisConfig,
+                    onOpenJarvis = onOpenJarvis
                 )
             }
 
@@ -418,10 +512,10 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChangelogItem("v1.0.7", "Instant Local <-> Cloud engine switcher, step-by-step Gemini Wizard (Text -> Image -> Voice), Multi-Agent Harnesses (Codex, Claude, DeepSeek/OpenCode + Tool Approvals), Built-in Linux Terminal & Workspace Files (GitHub/HF rootfs download), Jarvis Mode + Quick Settings Tile, User Profile & Global Context, Prompt Enhance, Notes, Agent Memory, and Custom Slash Commands.")
                             ChangelogItem("v1.0.6", "AntiGem-inspired UI overhaul: Live Theme Gallery (6 themes + Auto/Light/Dark), grouped Settings rows, floating composer pill with Slash Commands (/), collapsible <think> blocks, syntax-highlighted code, Jump-to-Top/Bottom button, and Hands-Free Voice Call mode.")
                             ChangelogItem("v1.0.5", "Removed all hardcoded Gemini model defaults; all cloud text/image/TTS models load dynamically from your API key, with built-in Offline Android TTS as default.")
                             ChangelogItem("v1.0.4", "Full Gemini model catalog with filters, Nano Banana image generation + Vision photo upload, Gemini TTS voices, and Local .gguf file import & rescan.")
-                            ChangelogItem("v1.0.3", "Voice input & TTS, Google AI Studio multi-key failover, and automated versioned GitHub Releases.")
                         }
                     }
                 }
@@ -488,6 +582,261 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (showProfileDialog) {
+        ProfileDetailDialog(
+            settings = settings,
+            onPickAvatarUri = viewModel::importAvatarUri,
+            onSaveProfile = { name, handle, bio, globalCtx ->
+                viewModel.saveUserProfile(name, handle, bio, settings.userAvatarPath)
+                viewModel.saveGlobalContext(globalCtx)
+            },
+            onDismiss = { showProfileDialog = false }
+        )
+    }
+
+    if (showGeminiWizard) {
+        GeminiSetupWizardDialog(
+            models = geminiModels,
+            initialTextModel = settings.activeGeminiModel,
+            initialImageModel = settings.geminiImageModel,
+            initialTtsModel = settings.geminiTtsModel,
+            initialTtsVoice = settings.geminiTtsVoice,
+            onDismiss = viewModel::dismissGeminiWizard,
+            onComplete = viewModel::completeGeminiWizard
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProvidersAndHarnessesSubPage(
+    modifier: Modifier,
+    settings: AppSettings,
+    codexModels: List<RemoteModelOption>,
+    claudeModels: List<RemoteModelOption>,
+    openCodeModels: List<RemoteModelOption>,
+    loading: Boolean,
+    onSwitchProvider: (AiProvider) -> Unit,
+    onToggleAgentMode: (Boolean) -> Unit,
+    onToggleAutoSafeTools: (Boolean) -> Unit,
+    onSaveCodex: (String, String, String) -> Unit,
+    onSaveClaude: (String, String, String) -> Unit,
+    onSaveOpenCode: (String, String, String) -> Unit
+) {
+    val pColors = LocalPocketColors.current
+    var codexKey by remember(settings.codexApiKey) { mutableStateOf(settings.codexApiKey) }
+    var codexUrl by remember(settings.codexBaseUrl) { mutableStateOf(settings.codexBaseUrl) }
+    var codexModel by remember(settings.codexModel) { mutableStateOf(settings.codexModel) }
+
+    var claudeKey by remember(settings.claudeApiKey) { mutableStateOf(settings.claudeApiKey) }
+    var claudeUrl by remember(settings.claudeBaseUrl) { mutableStateOf(settings.claudeBaseUrl) }
+    var claudeModel by remember(settings.claudeModel) { mutableStateOf(settings.claudeModel) }
+
+    var openKey by remember(settings.openCodeApiKey) { mutableStateOf(settings.openCodeApiKey) }
+    var openUrl by remember(settings.openCodeBaseUrl) { mutableStateOf(settings.openCodeBaseUrl) }
+    var openModel by remember(settings.openCodeModel) { mutableStateOf(settings.openCodeModel) }
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Active Chat Engine (Instant Switch)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Switch freely between your Local Offline GGUF model and any connected cloud harness without losing keys.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = pColors.textSecondary
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AiProvider.entries.forEach { p ->
+                        FilterChip(
+                            selected = settings.activeProvider == p,
+                            onClick = { onSwitchProvider(p) },
+                            label = { Text(p.displayName) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Agent Tool Harness", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Let models read/write workspace files & run shell commands with approval", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
+                    }
+                    Switch(checked = settings.agentModeEnabled, onCheckedChange = onToggleAgentMode)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-approve read-only tools", style = MaterialTheme.typography.bodyMedium)
+                        Text("Writes & shell commands always ask permission", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
+                    }
+                    Switch(checked = settings.autoApproveSafeTools, onCheckedChange = onToggleAutoSafeTools)
+                }
+            }
+        }
+
+        HarnessConfigCard(
+            title = "Codex / OpenAI Harness",
+            subtitle = "Connect OpenAI API or any Codex-compatible endpoint.",
+            apiKey = codexKey,
+            onApiKeyChange = { codexKey = it },
+            baseUrl = codexUrl,
+            onBaseUrlChange = { codexUrl = it },
+            modelId = codexModel,
+            onModelIdChange = { codexModel = it },
+            discoveredModels = codexModels,
+            loading = loading,
+            onSaveAndFetch = { onSaveCodex(codexKey, codexUrl, codexModel) },
+            onUseEngine = { onSwitchProvider(AiProvider.CODEX) }
+        )
+
+        HarnessConfigCard(
+            title = "Claude / Anthropic Harness",
+            subtitle = "Connect Anthropic Messages API with streaming thinking blocks.",
+            apiKey = claudeKey,
+            onApiKeyChange = { claudeKey = it },
+            baseUrl = claudeUrl,
+            onBaseUrlChange = { claudeUrl = it },
+            modelId = claudeModel,
+            onModelIdChange = { claudeModel = it },
+            discoveredModels = claudeModels,
+            loading = loading,
+            onSaveAndFetch = { onSaveClaude(claudeKey, claudeUrl, claudeModel) },
+            onUseEngine = { onSwitchProvider(AiProvider.CLAUDE) }
+        )
+
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("OpenCode / DeepSeek / Ollama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AssistChip(onClick = { openUrl = "https://api.deepseek.com/v1" }, label = { Text("DeepSeek") })
+                    AssistChip(onClick = { openUrl = "https://openrouter.ai/api/v1" }, label = { Text("OpenRouter") })
+                    AssistChip(onClick = { openUrl = "http://127.0.0.1:11434/v1" }, label = { Text("Local Ollama") })
+                }
+                OutlinedTextField(value = openKey, onValueChange = { openKey = it }, label = { Text("API Key (optional for localhost)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = openUrl, onValueChange = { openUrl = it }, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = openModel, onValueChange = { openModel = it }, label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (openCodeModels.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(openCodeModels.take(15)) { m ->
+                            FilterChip(selected = openModel == m.id, onClick = { openModel = m.id }, label = { Text(m.id) })
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onSaveOpenCode(openKey, openUrl, openModel) }, enabled = !loading) { Text("Save & Load Models") }
+                    OutlinedButton(onClick = { onSwitchProvider(AiProvider.OPENCODE) }) { Text("Set Active") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HarnessConfigCard(
+    title: String,
+    subtitle: String,
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    baseUrl: String,
+    onBaseUrlChange: (String) -> Unit,
+    modelId: String,
+    onModelIdChange: (String) -> Unit,
+    discoveredModels: List<RemoteModelOption>,
+    loading: Boolean,
+    onSaveAndFetch: () -> Unit,
+    onUseEngine: () -> Unit
+) {
+    val pColors = LocalPocketColors.current
+    Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
+            OutlinedTextField(value = apiKey, onValueChange = onApiKeyChange, label = { Text("API Key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = baseUrl, onValueChange = onBaseUrlChange, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = modelId, onValueChange = onModelIdChange, label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (discoveredModels.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(discoveredModels.take(15)) { m ->
+                        FilterChip(selected = modelId == m.id, onClick = { onModelIdChange(m.id) }, label = { Text(m.id) })
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onSaveAndFetch, enabled = !loading) { Text("Save & Fetch Models") }
+                OutlinedButton(onClick = onUseEngine) { Text("Set Active") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JarvisSettingsSubPage(
+    modifier: Modifier,
+    settings: AppSettings,
+    onSaveJarvis: (Boolean, String, Boolean, Boolean) -> Unit,
+    onOpenJarvis: () -> Unit
+) {
+    val pColors = LocalPocketColors.current
+    var enabled by remember(settings.jarvisEnabled) { mutableStateOf(settings.jarvisEnabled) }
+    var wakePhrase by remember(settings.jarvisWakePhrase) { mutableStateOf(settings.jarvisWakePhrase) }
+    var autoListen by remember(settings.jarvisAutoListen) { mutableStateOf(settings.jarvisAutoListen) }
+    var confirmTools by remember(settings.jarvisConfirmTools) { mutableStateOf(settings.jarvisConfirmTools) }
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Jarvis Voice Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Continuous hands-free voice loop with Quick Settings Tile support (swipe down Android Quick Settings -> Edit -> PocketHF Jarvis).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = pColors.textSecondary
+                )
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text("Enable Jarvis Mode")
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text("Auto-listen after AI speaks")
+                    Switch(checked = autoListen, onCheckedChange = { autoListen = it })
+                }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text("Confirm tool actions before running")
+                    Switch(checked = confirmTools, onCheckedChange = { confirmTools = it })
+                }
+                OutlinedTextField(
+                    value = wakePhrase,
+                    onValueChange = { wakePhrase = it },
+                    label = { Text("Greeting / Wake Cue") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onSaveJarvis(enabled, wakePhrase, autoListen, confirmTools) }) {
+                        Text("Save Jarvis Settings")
+                    }
+                    OutlinedButton(onClick = onOpenJarvis) {
+                        Text("Launch Jarvis Now")
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -509,7 +858,9 @@ private fun GeminiSettingsSubPage(
     onSelectKey: (Int) -> Unit,
     onRemoveKey: (Int) -> Unit,
     onRefreshModels: () -> Unit,
-    onSelectModel: (String) -> Unit
+    onSelectModel: (String) -> Unit,
+    onOpenWizard: () -> Unit,
+    onSwitchProvider: (AiProvider) -> Unit
 ) {
     val pColors = LocalPocketColors.current
     var newKey by remember { mutableStateOf("") }
@@ -524,6 +875,24 @@ private fun GeminiSettingsSubPage(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Quick Engine Switch card so user never gets trapped in Gemini
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Active Engine: ${settings.activeProvider.displayName}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                    Text("Switch back to Local Offline anytime without losing keys.", style = MaterialTheme.typography.labelSmall, color = pColors.textMuted)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { onSwitchProvider(AiProvider.LOCAL) }) { Text("Local") }
+                    Button(onClick = { onSwitchProvider(AiProvider.GEMINI) }, enabled = settings.geminiApiKeys.isNotEmpty()) { Text("Gemini") }
+                }
+            }
+        }
+
         Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -543,7 +912,7 @@ private fun GeminiSettingsSubPage(
                     }
                 }
                 Text(
-                    text = "Add free Google AI Studio key(s) to load all models supported by your key. Multiple keys rotate automatically on rate limit.",
+                    text = "Adding a key opens the step-by-step Text -> Image -> Voice setup wizard.",
                     style = MaterialTheme.typography.bodySmall,
                     color = pColors.textSecondary
                 )
@@ -553,8 +922,8 @@ private fun GeminiSettingsSubPage(
                         Text(
                             text = "1. Open https://aistudio.google.com/apikey\n" +
                                 "2. Tap 'Create API key'\n" +
-                                "3. Paste it below — models load dynamically from your key\n" +
-                                "4. Add a 2nd key anytime for seamless quota backup!",
+                                "3. Paste it below — pick your Text, Image & Voice models step by step\n" +
+                                "4. Add backup keys anytime for automatic rotation!",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(12.dp)
                         )
@@ -584,7 +953,11 @@ private fun GeminiSettingsSubPage(
                 }
 
                 if (settings.geminiApiKeys.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = onOpenWizard, modifier = Modifier.fillMaxWidth()) {
+                        Text("Step-by-Step Setup Wizard (Text -> Image -> Voice)")
+                    }
+                    Spacer(Modifier.height(8.dp))
                     settings.geminiApiKeys.forEachIndexed { idx, key ->
                         val masked = if (key.length > 10) "${key.take(6)}••••${key.takeLast(4)}" else "••••"
                         val isActive = idx == settings.activeGeminiKeyIndex
@@ -628,11 +1001,9 @@ private fun GeminiSettingsSubPage(
                             Text("Refresh")
                         }
                     }
-                    Text(
-                        text = "Active: ${settings.activeGeminiModel.ifBlank { "None selected" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = pColors.primary
-                    )
+                    Text("Text: ${settings.activeGeminiModel.ifBlank { "None" }}", style = MaterialTheme.typography.bodySmall, color = pColors.primary)
+                    Text("Image: ${settings.geminiImageModel.ifBlank { "Auto / None" }}", style = MaterialTheme.typography.labelSmall, color = pColors.textMuted)
+                    Text("TTS: ${settings.geminiTtsModel.ifBlank { "Offline Fallback" }} (${settings.geminiTtsVoice})", style = MaterialTheme.typography.labelSmall, color = pColors.textMuted)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = query,
@@ -729,7 +1100,7 @@ private fun VoiceSettingsSubPage(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Auto-read AI replies aloud", style = MaterialTheme.typography.bodyMedium)
-                        Text("Also use the Waveform button in Chat for Hands-Free Voice Call", style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
+                        Text("Also use Jarvis mode in Chat for Hands-Free voice loop", style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
                     }
                     Switch(checked = settings.autoSpeakReplies, onCheckedChange = onAutoSpeakChange)
                 }

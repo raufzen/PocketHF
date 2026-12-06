@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -28,7 +29,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -46,28 +49,47 @@ import com.localhf.chat.ui.chat.ChatScreen
 import com.localhf.chat.ui.chat.ChatViewModel
 import com.localhf.chat.ui.models.ModelsScreen
 import com.localhf.chat.ui.models.ModelsViewModel
+import com.localhf.chat.ui.profile.ProfileDetailDialog
 import com.localhf.chat.ui.settings.SettingsScreen
 import com.localhf.chat.ui.settings.SettingsViewModel
+import com.localhf.chat.ui.tools.WorkspaceScreen
+import com.localhf.chat.ui.tools.WorkspaceViewModel
 import com.localhf.chat.ui.update.UpdateUiState
 import com.localhf.chat.ui.update.UpdateViewModel
 
 private sealed class TabRoute(val route: String, val label: String, val icon: ImageVector) {
     data object Chat : TabRoute("chat", "Chat", Icons.AutoMirrored.Filled.Chat)
     data object Models : TabRoute("models", "Models", Icons.Default.CloudDownload)
+    data object Workspace : TabRoute("workspace", "Workspace", Icons.Default.Terminal)
     data object Settings : TabRoute("settings", "Settings", Icons.Default.Settings)
 }
 
 @Composable
-fun PocketHfAppUi() {
+fun PocketHfAppUi(
+    launchJarvisRequested: Boolean = false,
+    onConsumeLaunchJarvis: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val chatViewModel: ChatViewModel = viewModel()
     val modelsViewModel: ModelsViewModel = viewModel()
+    val workspaceViewModel: WorkspaceViewModel = viewModel()
     val settingsViewModel: SettingsViewModel = viewModel()
     val updateViewModel: UpdateViewModel = viewModel()
 
     val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
     val updateBanner by updateViewModel.statusBanner.collectAsStateWithLifecycle()
+    val appSettings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showProfileDialog by remember { mutableStateOf(false) }
+    var openJarvisInChat by remember { mutableStateOf(false) }
+
+    LaunchedEffect(launchJarvisRequested) {
+        if (launchJarvisRequested) {
+            openJarvisInChat = true
+            navController.navigate(TabRoute.Chat.route) { launchSingleTop = true }
+            onConsumeLaunchJarvis()
+        }
+    }
 
     LaunchedEffect(Unit) {
         updateViewModel.checkOnStartupIfEnabled()
@@ -80,7 +102,7 @@ fun PocketHfAppUi() {
         }
     }
 
-    val tabs = listOf(TabRoute.Chat, TabRoute.Models, TabRoute.Settings)
+    val tabs = listOf(TabRoute.Chat, TabRoute.Models, TabRoute.Workspace, TabRoute.Settings)
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
@@ -119,7 +141,11 @@ fun PocketHfAppUi() {
                 ChatScreen(
                     viewModel = chatViewModel,
                     onNavigateToModels = { navigateToTab(TabRoute.Models.route) },
-                    onNavigateToSettings = { navigateToTab(TabRoute.Settings.route) }
+                    onNavigateToWorkspace = { navigateToTab(TabRoute.Workspace.route) },
+                    onNavigateToSettings = { navigateToTab(TabRoute.Settings.route) },
+                    onOpenProfile = { showProfileDialog = true },
+                    launchJarvisRequested = openJarvisInChat,
+                    onConsumeLaunchJarvis = { openJarvisInChat = false }
                 )
             }
             composable(TabRoute.Models.route) {
@@ -128,13 +154,43 @@ fun PocketHfAppUi() {
                     onModelLoadedNavigateToChat = { navigateToTab(TabRoute.Chat.route) }
                 )
             }
+            composable(TabRoute.Workspace.route) {
+                WorkspaceScreen(
+                    workspaceViewModel = workspaceViewModel,
+                    settingsViewModel = settingsViewModel,
+                    onAttachFileToChat = { name, path ->
+                        chatViewModel.attachWorkspaceFilePath(name, path)
+                        navigateToTab(TabRoute.Chat.route)
+                    },
+                    onSendNoteToChat = { text ->
+                        chatViewModel.updateInput(text)
+                        navigateToTab(TabRoute.Chat.route)
+                    }
+                )
+            }
             composable(TabRoute.Settings.route) {
                 SettingsScreen(
                     viewModel = settingsViewModel,
-                    updateViewModel = updateViewModel
+                    updateViewModel = updateViewModel,
+                    onOpenJarvis = {
+                        openJarvisInChat = true
+                        navigateToTab(TabRoute.Chat.route)
+                    }
                 )
             }
         }
+    }
+
+    if (showProfileDialog) {
+        ProfileDetailDialog(
+            settings = appSettings,
+            onPickAvatarUri = settingsViewModel::importAvatarUri,
+            onSaveProfile = { name, handle, bio, globalCtx ->
+                settingsViewModel.saveUserProfile(name, handle, bio, appSettings.userAvatarPath)
+                settingsViewModel.saveGlobalContext(globalCtx)
+            },
+            onDismiss = { showProfileDialog = false }
+        )
     }
 
     InAppUpdateDialog(

@@ -5,11 +5,14 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
+import com.localhf.chat.data.agent.PendingToolApproval
+import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.data.local.ConversationEntity
 import com.localhf.chat.data.local.LocalModelEntity
 import com.localhf.chat.data.local.MessageEntity
 import com.localhf.chat.data.remote.GeminiModelInfo
+import com.localhf.chat.data.remote.RemoteModelOption
 import com.localhf.chat.data.repository.GeminiAllKeysExhaustedException
 import com.localhf.llama.EngineState
 import kotlinx.coroutines.CancellationException
@@ -24,11 +27,19 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class AttachedWorkspaceFile(
+    val name: String,
+    val path: String,
+    val content: String
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PocketHfApp
     private val repository = app.chatRepository
+    private val settingsStore = app.settingsDataStore
     private val voiceManager = app.voiceManager
+    private val linuxManager = app.linuxEnvironmentManager
 
     val engineState: StateFlow<EngineState> = repository.engineState
     val isCloudGenerating: StateFlow<Boolean> = repository.isCloudGenerating
@@ -36,6 +47,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<AppSettings> = repository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val geminiModels: StateFlow<List<GeminiModelInfo>> = repository.geminiModels
+    val codexModels: StateFlow<List<RemoteModelOption>> = repository.codexModels
+    val claudeModels: StateFlow<List<RemoteModelOption>> = repository.claudeModels
+    val openCodeModels: StateFlow<List<RemoteModelOption>> = repository.openCodeModels
+    val pendingToolApproval: StateFlow<PendingToolApproval?> = repository.pendingToolApproval
     val speakingMessageId: StateFlow<Long?> = voiceManager.speakingMessageId
 
     val conversations: StateFlow<List<ConversationEntity>> = repository.conversations
@@ -56,6 +71,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _attachedImageUri = MutableStateFlow<Uri?>(null)
     val attachedImageUri: StateFlow<Uri?> = _attachedImageUri.asStateFlow()
+
+    private val _attachedFile = MutableStateFlow<AttachedWorkspaceFile?>(null)
+    val attachedFile: StateFlow<AttachedWorkspaceFile?> = _attachedFile.asStateFlow()
+
+    private val _isEnhancingPrompt = MutableStateFlow(false)
+    val isEnhancingPrompt: StateFlow<Boolean> = _isEnhancingPrompt.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -85,12 +106,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _attachedImageUri.value = uri
     }
 
+    fun attachWorkspaceFilePath(name: String, path: String) {
+        viewModelScope.launch {
+            runCatching {
+                val content = linuxManager.readWorkspaceFile(path, maxChars = 16_000)
+                _attachedFile.value = AttachedWorkspaceFile(name = name, path = path, content = content)
+            }.onFailure {
+                _errorMessage.value = "Could not attach file: ${it.message}"
+            }
+        }
+    }
+
+    fun clearAttachedWorkspaceFile() {
+        _attachedFile.value = null
+    }
+
     fun clearError() {
         _errorMessage.value = null
     }
 
     fun dismissQuotaPrompt() {
         _quotaExhaustedPrompt.value = null
+    }
+
+    fun switchProvider(provider: AiProvider) {
+        viewModelScope.launch {
+            try {
+                repository.switchProvider(provider)
+            } catch (t: Throwable) {
+                _errorMessage.value = t.message ?: "Failed to switch engine"
+            }
+        }
+    }
+
+    fun setAgentModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setAgentModeEnabled(enabled) }
+    }
+
+    fun approveToolCall(allowAlwaysThisSession: Boolean = false) {
+        repository.resolveToolApproval(approved = true, allowAlwaysForSession = allowAlwaysThisSession)
+    }
+
+    fun denyToolCall() {
+        repository.resolveToolApproval(approved = false, allowAlwaysForSession = false)
+    }
+
+    fun togglePinConversation(id: Long) {
+        viewModelScope.launch { settingsStore.togglePinConversation(id) }
     }
 
     fun selectConversation(id: Long) {
@@ -134,12 +196,49 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectCodexModel(modelId: String) {
+        viewModelScope.launch {
+            val s = settings.value
+            settingsStore.setCodexConfig(s.codexApiKey, s.codexBaseUrl, modelId)
+            settingsStore.setActiveProvider(AiProvider.CODEX)
+        }
+    }
+
+    fun selectClaudeModel(modelId: String) {
+        viewModelScope.launch {
+            val s = settings.value
+            settingsStore.setClaudeConfig(s.claudeApiKey, s.claudeBaseUrl, modelId)
+            settingsStore.setActiveProvider(AiProvider.CLAUDE)
+        }
+    }
+
+    fun selectOpenCodeModel(modelId: String) {
+        viewModelScope.launch {
+            val s = settings.value
+            settingsStore.setOpenCodeConfig(s.openCodeApiKey, s.openCodeBaseUrl, modelId)
+            settingsStore.setActiveProvider(AiProvider.OPENCODE)
+        }
+    }
+
     fun refreshGeminiModels() {
         viewModelScope.launch {
             try {
                 repository.refreshGeminiModels()
             } catch (t: Throwable) {
                 _errorMessage.value = t.message ?: "Failed to load Gemini models"
+            }
+        }
+    }
+
+    fun enhanceInputPrompt() {
+        val current = _inputText.value.trim()
+        if (current.isEmpty() || _isEnhancingPrompt.value) return
+        viewModelScope.launch {
+            _isEnhancingPrompt.value = true
+            try {
+                _inputText.value = repository.enhancePrompt(current)
+            } finally {
+                _isEnhancingPrompt.value = false
             }
         }
     }
@@ -170,19 +269,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(overridePrompt: String? = null) {
         val text = (overridePrompt ?: _inputText.value).trim()
         val imageUri = if (overridePrompt == null) _attachedImageUri.value else null
-        if (text.isEmpty() && imageUri == null) return
+        val workspaceFile = if (overridePrompt == null) _attachedFile.value else null
+        if (text.isEmpty() && imageUri == null && workspaceFile == null) return
         if (generationJob?.isActive == true) return
 
         val convId = _currentConversationId.value ?: return
         if (overridePrompt == null) {
             _inputText.value = ""
             _attachedImageUri.value = null
+            _attachedFile.value = null
         }
 
-        val effectivePrompt = text.ifEmpty { "Describe or edit this image." }
+        val effectivePrompt = text.ifEmpty {
+            if (imageUri != null) "Describe or edit this image." else "Analyze the attached file."
+        }
+        val fileContextBlock = workspaceFile?.let { f ->
+            "Attached workspace file `${f.name}` (${f.path}):\n```\n${f.content}\n```"
+        }
+
         generationJob = viewModelScope.launch {
             try {
-                repository.sendMessageAndStream(convId, effectivePrompt, imageUri)
+                repository.sendMessageAndStream(
+                    conversationId = convId,
+                    userText = effectivePrompt,
+                    attachedImageUri = imageUri,
+                    attachedWorkspaceFileText = fileContextBlock
+                )
             } catch (_: CancellationException) {
                 // Stopped by user
             } catch (q: GeminiAllKeysExhaustedException) {

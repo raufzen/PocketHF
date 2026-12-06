@@ -9,12 +9,18 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore by preferencesDataStore(name = "pockethf_settings")
 
-enum class AiProvider {
-    LOCAL,
-    GEMINI
+enum class AiProvider(val displayName: String, val badge: String) {
+    LOCAL("Local Offline (GGUF)", "Local"),
+    GEMINI("AntiGravity / Gemini", "Gemini"),
+    CODEX("Codex / OpenAI", "Codex"),
+    CLAUDE("Claude / Anthropic", "Claude"),
+    OPENCODE("OpenCode / DeepSeek", "OpenCode")
 }
 
 enum class TtsEngine(val label: String) {
@@ -23,6 +29,30 @@ enum class TtsEngine(val label: String) {
     ELEVENLABS("ElevenLabs Cloud"),
     OFFLINE("Offline Android TTS")
 }
+
+@Serializable
+data class CustomSlashCommand(
+    val id: String,
+    val command: String, // without leading slash, e.g. "review"
+    val description: String,
+    val template: String // uses $INPUT for user text
+)
+
+@Serializable
+data class AgentMemoryItem(
+    val id: String,
+    val title: String,
+    val content: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class UserNoteItem(
+    val id: String,
+    val title: String,
+    val content: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)
 
 data class AppSettings(
     val hfToken: String = "",
@@ -38,6 +68,18 @@ data class AppSettings(
     val geminiApiKeys: List<String> = emptyList(),
     val activeGeminiKeyIndex: Int = 0,
     val activeGeminiModel: String = "",
+    val geminiImageModel: String = "",
+    val codexApiKey: String = "",
+    val codexBaseUrl: String = DEFAULT_OPENAI_BASE_URL,
+    val codexModel: String = "",
+    val claudeApiKey: String = "",
+    val claudeBaseUrl: String = DEFAULT_CLAUDE_BASE_URL,
+    val claudeModel: String = "",
+    val openCodeApiKey: String = "",
+    val openCodeBaseUrl: String = DEFAULT_DEEPSEEK_BASE_URL,
+    val openCodeModel: String = "",
+    val agentModeEnabled: Boolean = true,
+    val autoApproveSafeTools: Boolean = true,
     val autoSpeakReplies: Boolean = false,
     val ttsEngine: TtsEngine = TtsEngine.AUTO,
     val geminiTtsModel: String = "",
@@ -47,21 +89,51 @@ data class AppSettings(
     val themeMode: String = "DARK", // "SYSTEM", "LIGHT", "DARK"
     val lightThemeId: String = "porcelain",
     val darkThemeId: String = "discord",
-    val chatFontScale: Float = 1.0f
+    val chatFontScale: Float = 1.0f,
+    val userName: String = "Explorer",
+    val userHandle: String = "@local",
+    val userBio: String = "Offline & Hybrid AI Builder",
+    val userAvatarPath: String = "",
+    val globalContext: String = "",
+    val jarvisEnabled: Boolean = true,
+    val jarvisWakePhrase: String = "Hey Jarvis",
+    val jarvisAutoListen: Boolean = true,
+    val jarvisConfirmTools: Boolean = true,
+    val linuxMirror: String = "GITHUB",
+    val memories: List<AgentMemoryItem> = emptyList(),
+    val customSlashCommands: List<CustomSlashCommand> = emptyList(),
+    val notes: List<UserNoteItem> = emptyList(),
+    val pinnedConversationIds: Set<Long> = emptySet()
 ) {
     val activeGeminiApiKey: String?
         get() = geminiApiKeys.getOrNull(activeGeminiKeyIndex) ?: geminiApiKeys.firstOrNull()
+
+    fun isProviderConfigured(provider: AiProvider): Boolean = when (provider) {
+        AiProvider.LOCAL -> true
+        AiProvider.GEMINI -> geminiApiKeys.isNotEmpty()
+        AiProvider.CODEX -> codexApiKey.isNotBlank() && codexBaseUrl.isNotBlank()
+        AiProvider.CLAUDE -> claudeApiKey.isNotBlank() && claudeBaseUrl.isNotBlank()
+        AiProvider.OPENCODE -> openCodeBaseUrl.isNotBlank() && (openCodeApiKey.isNotBlank() || openCodeBaseUrl.contains("127.0.0.1") || openCodeBaseUrl.contains("localhost"))
+    }
 
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
             "You are PocketHF, a helpful, concise AI assistant running on the user's Android device."
         const val DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
         const val DEFAULT_GEMINI_TTS_VOICE = "Kore"
+        const val DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+        const val DEFAULT_CLAUDE_BASE_URL = "https://api.anthropic.com"
+        const val DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
         val GEMINI_VOICES = listOf("Kore", "Puck", "Aoede", "Charon", "Fenrir", "Zephyr")
     }
 }
 
 class SettingsDataStore(private val context: Context) {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     private object Keys {
         val HF_TOKEN = stringPreferencesKey("hf_token")
@@ -77,6 +149,18 @@ class SettingsDataStore(private val context: Context) {
         val GEMINI_API_KEYS = stringPreferencesKey("gemini_api_keys")
         val ACTIVE_GEMINI_KEY_INDEX = intPreferencesKey("active_gemini_key_index")
         val ACTIVE_GEMINI_MODEL = stringPreferencesKey("active_gemini_model")
+        val GEMINI_IMAGE_MODEL = stringPreferencesKey("gemini_image_model")
+        val CODEX_API_KEY = stringPreferencesKey("codex_api_key")
+        val CODEX_BASE_URL = stringPreferencesKey("codex_base_url")
+        val CODEX_MODEL = stringPreferencesKey("codex_model")
+        val CLAUDE_API_KEY = stringPreferencesKey("claude_api_key")
+        val CLAUDE_BASE_URL = stringPreferencesKey("claude_base_url")
+        val CLAUDE_MODEL = stringPreferencesKey("claude_model")
+        val OPENCODE_API_KEY = stringPreferencesKey("opencode_api_key")
+        val OPENCODE_BASE_URL = stringPreferencesKey("opencode_base_url")
+        val OPENCODE_MODEL = stringPreferencesKey("opencode_model")
+        val AGENT_MODE_ENABLED = booleanPreferencesKey("agent_mode_enabled")
+        val AUTO_APPROVE_SAFE_TOOLS = booleanPreferencesKey("auto_approve_safe_tools")
         val AUTO_SPEAK_REPLIES = booleanPreferencesKey("auto_speak_replies")
         val TTS_ENGINE = stringPreferencesKey("tts_engine")
         val GEMINI_TTS_MODEL = stringPreferencesKey("gemini_tts_model")
@@ -87,6 +171,20 @@ class SettingsDataStore(private val context: Context) {
         val LIGHT_THEME_ID = stringPreferencesKey("light_theme_id")
         val DARK_THEME_ID = stringPreferencesKey("dark_theme_id")
         val CHAT_FONT_SCALE = floatPreferencesKey("chat_font_scale")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val USER_HANDLE = stringPreferencesKey("user_handle")
+        val USER_BIO = stringPreferencesKey("user_bio")
+        val USER_AVATAR_PATH = stringPreferencesKey("user_avatar_path")
+        val GLOBAL_CONTEXT = stringPreferencesKey("global_context")
+        val JARVIS_ENABLED = booleanPreferencesKey("jarvis_enabled")
+        val JARVIS_WAKE_PHRASE = stringPreferencesKey("jarvis_wake_phrase")
+        val JARVIS_AUTO_LISTEN = booleanPreferencesKey("jarvis_auto_listen")
+        val JARVIS_CONFIRM_TOOLS = booleanPreferencesKey("jarvis_confirm_tools")
+        val LINUX_MIRROR = stringPreferencesKey("linux_mirror")
+        val MEMORIES_JSON = stringPreferencesKey("memories_json")
+        val CUSTOM_COMMANDS_JSON = stringPreferencesKey("custom_commands_json")
+        val NOTES_JSON = stringPreferencesKey("notes_json")
+        val PINNED_CHATS = stringPreferencesKey("pinned_chats")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -98,6 +196,26 @@ class SettingsDataStore(private val context: Context) {
         val ttsEngine = runCatching {
             TtsEngine.valueOf(prefs[Keys.TTS_ENGINE] ?: TtsEngine.AUTO.name)
         }.getOrDefault(TtsEngine.AUTO)
+
+        val memories = runCatching {
+            val raw = prefs[Keys.MEMORIES_JSON].orEmpty()
+            if (raw.isBlank()) emptyList() else json.decodeFromString<List<AgentMemoryItem>>(raw)
+        }.getOrDefault(emptyList())
+
+        val customCommands = runCatching {
+            val raw = prefs[Keys.CUSTOM_COMMANDS_JSON].orEmpty()
+            if (raw.isBlank()) emptyList() else json.decodeFromString<List<CustomSlashCommand>>(raw)
+        }.getOrDefault(emptyList())
+
+        val notes = runCatching {
+            val raw = prefs[Keys.NOTES_JSON].orEmpty()
+            if (raw.isBlank()) emptyList() else json.decodeFromString<List<UserNoteItem>>(raw)
+        }.getOrDefault(emptyList())
+
+        val pinnedIds = prefs[Keys.PINNED_CHATS].orEmpty()
+            .split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+            .toSet()
 
         AppSettings(
             hfToken = prefs[Keys.HF_TOKEN].orEmpty(),
@@ -114,6 +232,21 @@ class SettingsDataStore(private val context: Context) {
             activeGeminiKeyIndex = (prefs[Keys.ACTIVE_GEMINI_KEY_INDEX] ?: 0)
                 .coerceIn(0, (parsedKeys.size - 1).coerceAtLeast(0)),
             activeGeminiModel = prefs[Keys.ACTIVE_GEMINI_MODEL].orEmpty(),
+            geminiImageModel = prefs[Keys.GEMINI_IMAGE_MODEL].orEmpty(),
+            codexApiKey = prefs[Keys.CODEX_API_KEY].orEmpty(),
+            codexBaseUrl = prefs[Keys.CODEX_BASE_URL]?.ifBlank { AppSettings.DEFAULT_OPENAI_BASE_URL }
+                ?: AppSettings.DEFAULT_OPENAI_BASE_URL,
+            codexModel = prefs[Keys.CODEX_MODEL].orEmpty(),
+            claudeApiKey = prefs[Keys.CLAUDE_API_KEY].orEmpty(),
+            claudeBaseUrl = prefs[Keys.CLAUDE_BASE_URL]?.ifBlank { AppSettings.DEFAULT_CLAUDE_BASE_URL }
+                ?: AppSettings.DEFAULT_CLAUDE_BASE_URL,
+            claudeModel = prefs[Keys.CLAUDE_MODEL].orEmpty(),
+            openCodeApiKey = prefs[Keys.OPENCODE_API_KEY].orEmpty(),
+            openCodeBaseUrl = prefs[Keys.OPENCODE_BASE_URL]?.ifBlank { AppSettings.DEFAULT_DEEPSEEK_BASE_URL }
+                ?: AppSettings.DEFAULT_DEEPSEEK_BASE_URL,
+            openCodeModel = prefs[Keys.OPENCODE_MODEL].orEmpty(),
+            agentModeEnabled = prefs[Keys.AGENT_MODE_ENABLED] ?: true,
+            autoApproveSafeTools = prefs[Keys.AUTO_APPROVE_SAFE_TOOLS] ?: true,
             autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false,
             ttsEngine = ttsEngine,
             geminiTtsModel = prefs[Keys.GEMINI_TTS_MODEL].orEmpty(),
@@ -125,7 +258,21 @@ class SettingsDataStore(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE] ?: "DARK",
             lightThemeId = prefs[Keys.LIGHT_THEME_ID] ?: "porcelain",
             darkThemeId = prefs[Keys.DARK_THEME_ID] ?: "discord",
-            chatFontScale = prefs[Keys.CHAT_FONT_SCALE] ?: 1.0f
+            chatFontScale = prefs[Keys.CHAT_FONT_SCALE] ?: 1.0f,
+            userName = prefs[Keys.USER_NAME]?.ifBlank { "Explorer" } ?: "Explorer",
+            userHandle = prefs[Keys.USER_HANDLE]?.ifBlank { "@local" } ?: "@local",
+            userBio = prefs[Keys.USER_BIO] ?: "Offline & Hybrid AI Builder",
+            userAvatarPath = prefs[Keys.USER_AVATAR_PATH].orEmpty(),
+            globalContext = prefs[Keys.GLOBAL_CONTEXT].orEmpty(),
+            jarvisEnabled = prefs[Keys.JARVIS_ENABLED] ?: true,
+            jarvisWakePhrase = prefs[Keys.JARVIS_WAKE_PHRASE]?.ifBlank { "Hey Jarvis" } ?: "Hey Jarvis",
+            jarvisAutoListen = prefs[Keys.JARVIS_AUTO_LISTEN] ?: true,
+            jarvisConfirmTools = prefs[Keys.JARVIS_CONFIRM_TOOLS] ?: true,
+            linuxMirror = prefs[Keys.LINUX_MIRROR] ?: "GITHUB",
+            memories = memories,
+            customSlashCommands = customCommands,
+            notes = notes,
+            pinnedConversationIds = pinnedIds
         )
     }
 
@@ -191,7 +338,7 @@ class SettingsDataStore(private val context: Context) {
                 current.removeAt(index)
                 prefs[Keys.GEMINI_API_KEYS] = current.joinToString("\n")
                 prefs[Keys.ACTIVE_GEMINI_KEY_INDEX] = 0
-                if (current.isEmpty()) {
+                if (current.isEmpty() && prefs[Keys.ACTIVE_PROVIDER] == AiProvider.GEMINI.name) {
                     prefs[Keys.ACTIVE_PROVIDER] = AiProvider.LOCAL.name
                 }
             }
@@ -204,6 +351,42 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setActiveGeminiModel(modelName: String) {
         context.dataStore.edit { it[Keys.ACTIVE_GEMINI_MODEL] = modelName.trim() }
+    }
+
+    suspend fun setGeminiImageModel(modelName: String) {
+        context.dataStore.edit { it[Keys.GEMINI_IMAGE_MODEL] = modelName.trim() }
+    }
+
+    suspend fun setCodexConfig(apiKey: String, baseUrl: String, model: String) {
+        context.dataStore.edit {
+            it[Keys.CODEX_API_KEY] = apiKey.trim()
+            it[Keys.CODEX_BASE_URL] = baseUrl.trim().trimEnd('/').ifEmpty { AppSettings.DEFAULT_OPENAI_BASE_URL }
+            it[Keys.CODEX_MODEL] = model.trim()
+        }
+    }
+
+    suspend fun setClaudeConfig(apiKey: String, baseUrl: String, model: String) {
+        context.dataStore.edit {
+            it[Keys.CLAUDE_API_KEY] = apiKey.trim()
+            it[Keys.CLAUDE_BASE_URL] = baseUrl.trim().trimEnd('/').ifEmpty { AppSettings.DEFAULT_CLAUDE_BASE_URL }
+            it[Keys.CLAUDE_MODEL] = model.trim()
+        }
+    }
+
+    suspend fun setOpenCodeConfig(apiKey: String, baseUrl: String, model: String) {
+        context.dataStore.edit {
+            it[Keys.OPENCODE_API_KEY] = apiKey.trim()
+            it[Keys.OPENCODE_BASE_URL] = baseUrl.trim().trimEnd('/').ifEmpty { AppSettings.DEFAULT_DEEPSEEK_BASE_URL }
+            it[Keys.OPENCODE_MODEL] = model.trim()
+        }
+    }
+
+    suspend fun setAgentModeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AGENT_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoApproveSafeTools(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_APPROVE_SAFE_TOOLS] = enabled }
     }
 
     suspend fun setAutoSpeakReplies(enabled: Boolean) {
@@ -240,5 +423,111 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setChatFontScale(scale: Float) {
         context.dataStore.edit { it[Keys.CHAT_FONT_SCALE] = scale.coerceIn(0.85f, 1.3f) }
+    }
+
+    suspend fun setUserProfile(name: String, handle: String, bio: String, avatarPath: String) {
+        context.dataStore.edit {
+            it[Keys.USER_NAME] = name.trim().ifEmpty { "Explorer" }
+            it[Keys.USER_HANDLE] = handle.trim().ifEmpty { "@local" }
+            it[Keys.USER_BIO] = bio.trim()
+            it[Keys.USER_AVATAR_PATH] = avatarPath.trim()
+        }
+    }
+
+    suspend fun setGlobalContext(contextText: String) {
+        context.dataStore.edit { it[Keys.GLOBAL_CONTEXT] = contextText.trim() }
+    }
+
+    suspend fun setJarvisConfig(enabled: Boolean, wakePhrase: String, autoListen: Boolean, confirmTools: Boolean) {
+        context.dataStore.edit {
+            it[Keys.JARVIS_ENABLED] = enabled
+            it[Keys.JARVIS_WAKE_PHRASE] = wakePhrase.trim().ifEmpty { "Hey Jarvis" }
+            it[Keys.JARVIS_AUTO_LISTEN] = autoListen
+            it[Keys.JARVIS_CONFIRM_TOOLS] = confirmTools
+        }
+    }
+
+    suspend fun setLinuxMirror(mirror: String) {
+        context.dataStore.edit { it[Keys.LINUX_MIRROR] = mirror }
+    }
+
+    suspend fun upsertMemory(item: AgentMemoryItem) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.MEMORIES_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<AgentMemoryItem>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            list.removeAll { it.id == item.id }
+            list.add(0, item)
+            prefs[Keys.MEMORIES_JSON] = json.encodeToString(list)
+        }
+    }
+
+    suspend fun removeMemory(id: String) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.MEMORIES_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<AgentMemoryItem>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            list.removeAll { it.id == id }
+            prefs[Keys.MEMORIES_JSON] = json.encodeToString(list)
+        }
+    }
+
+    suspend fun upsertCustomSlashCommand(cmd: CustomSlashCommand) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.CUSTOM_COMMANDS_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<CustomSlashCommand>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            list.removeAll { it.id == cmd.id || it.command.equals(cmd.command, ignoreCase = true) }
+            list.add(cmd)
+            prefs[Keys.CUSTOM_COMMANDS_JSON] = json.encodeToString(list)
+        }
+    }
+
+    suspend fun removeCustomSlashCommand(id: String) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.CUSTOM_COMMANDS_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<CustomSlashCommand>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            list.removeAll { it.id == id }
+            prefs[Keys.CUSTOM_COMMANDS_JSON] = json.encodeToString(list)
+        }
+    }
+
+    suspend fun upsertNote(note: UserNoteItem) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.NOTES_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<UserNoteItem>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            list.removeAll { it.id == note.id }
+            list.add(0, note)
+            prefs[Keys.NOTES_JSON] = json.encodeToString(list)
+        }
+    }
+
+    suspend fun removeNote(id: String) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.NOTES_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<UserNoteItem>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            list.removeAll { it.id == id }
+            prefs[Keys.NOTES_JSON] = json.encodeToString(list)
+        }
+    }
+
+    suspend fun togglePinConversation(conversationId: Long) {
+        context.dataStore.edit { prefs ->
+            val set = prefs[Keys.PINNED_CHATS].orEmpty()
+                .split(",")
+                .mapNotNull { it.trim().toLongOrNull() }
+                .toMutableSet()
+            if (!set.add(conversationId)) set.remove(conversationId)
+            prefs[Keys.PINNED_CHATS] = set.joinToString(",")
+        }
     }
 }

@@ -1,11 +1,14 @@
 package com.localhf.chat
 
 import android.app.Application
+import com.localhf.chat.data.agent.AgentToolExecutor
 import com.localhf.chat.data.download.ModelDownloadManager
+import com.localhf.chat.data.linux.LinuxEnvironmentManager
 import com.localhf.chat.data.local.AppDatabase
 import com.localhf.chat.data.local.SettingsDataStore
 import com.localhf.chat.data.remote.GeminiApi
 import com.localhf.chat.data.remote.HuggingFaceApi
+import com.localhf.chat.data.remote.OpenAiCompatibleApi
 import com.localhf.chat.data.repository.ChatRepository
 import com.localhf.chat.data.update.AppUpdater
 import com.localhf.chat.data.voice.VoiceManager
@@ -20,6 +23,12 @@ class PocketHfApp : Application() {
     lateinit var huggingFaceApi: HuggingFaceApi
         private set
     lateinit var geminiApi: GeminiApi
+        private set
+    lateinit var openAiCompatibleApi: OpenAiCompatibleApi
+        private set
+    lateinit var linuxEnvironmentManager: LinuxEnvironmentManager
+        private set
+    lateinit var agentToolExecutor: AgentToolExecutor
         private set
     lateinit var voiceManager: VoiceManager
         private set
@@ -38,6 +47,15 @@ class PocketHfApp : Application() {
         settingsDataStore = SettingsDataStore(this)
         huggingFaceApi = HuggingFaceApi()
         geminiApi = GeminiApi(huggingFaceApi.okHttpClient)
+        openAiCompatibleApi = OpenAiCompatibleApi(huggingFaceApi.okHttpClient)
+        linuxEnvironmentManager = LinuxEnvironmentManager(
+            context = this,
+            okHttpClient = huggingFaceApi.okHttpClient
+        )
+        agentToolExecutor = AgentToolExecutor(
+            linuxManager = linuxEnvironmentManager,
+            settingsDataStore = settingsDataStore
+        )
         voiceManager = VoiceManager(
             context = this,
             okHttpClient = huggingFaceApi.okHttpClient,
@@ -57,6 +75,8 @@ class PocketHfApp : Application() {
             settingsDataStore = settingsDataStore,
             llamaEngine = llamaEngine,
             geminiApi = geminiApi,
+            openAiApi = openAiCompatibleApi,
+            agentToolExecutor = agentToolExecutor,
             voiceManager = voiceManager,
             downloadManager = downloadManager
         )

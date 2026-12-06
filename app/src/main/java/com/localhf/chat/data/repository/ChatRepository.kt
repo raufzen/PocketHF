@@ -3,6 +3,8 @@ package com.localhf.chat.data.repository
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import com.localhf.chat.data.agent.AgentToolExecutor
+import com.localhf.chat.data.agent.PendingToolApproval
 import com.localhf.chat.data.download.ModelDownloadManager
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppDatabase
@@ -16,6 +18,8 @@ import com.localhf.chat.data.remote.GeminiCapability
 import com.localhf.chat.data.remote.GeminiImageResult
 import com.localhf.chat.data.remote.GeminiModelInfo
 import com.localhf.chat.data.remote.GeminiQuotaException
+import com.localhf.chat.data.remote.OpenAiCompatibleApi
+import com.localhf.chat.data.remote.RemoteModelOption
 import com.localhf.chat.data.voice.VoiceManager
 import com.localhf.llama.ChatTurn
 import com.localhf.llama.EngineState
@@ -41,6 +45,8 @@ class ChatRepository(
     private val settingsDataStore: SettingsDataStore,
     private val llamaEngine: LlamaEngine,
     private val geminiApi: GeminiApi,
+    private val openAiApi: OpenAiCompatibleApi,
+    private val agentToolExecutor: AgentToolExecutor,
     private val voiceManager: VoiceManager,
     private val downloadManager: ModelDownloadManager
 ) {
@@ -52,12 +58,22 @@ class ChatRepository(
     val conversations: Flow<List<ConversationEntity>> = conversationDao.observeAll()
     val localModels: Flow<List<LocalModelEntity>> = localModelDao.observeAll()
     val settings: Flow<AppSettings> = settingsDataStore.settingsFlow
+    val pendingToolApproval: StateFlow<PendingToolApproval?> = agentToolExecutor.pendingApproval
 
     private val _activeLocalModel = MutableStateFlow<LocalModelEntity?>(null)
     val activeLocalModel: StateFlow<LocalModelEntity?> = _activeLocalModel.asStateFlow()
 
     private val _geminiModels = MutableStateFlow<List<GeminiModelInfo>>(emptyList())
     val geminiModels: StateFlow<List<GeminiModelInfo>> = _geminiModels.asStateFlow()
+
+    private val _codexModels = MutableStateFlow<List<RemoteModelOption>>(emptyList())
+    val codexModels: StateFlow<List<RemoteModelOption>> = _codexModels.asStateFlow()
+
+    private val _claudeModels = MutableStateFlow<List<RemoteModelOption>>(emptyList())
+    val claudeModels: StateFlow<List<RemoteModelOption>> = _claudeModels.asStateFlow()
+
+    private val _openCodeModels = MutableStateFlow<List<RemoteModelOption>>(emptyList())
+    val openCodeModels: StateFlow<List<RemoteModelOption>> = _openCodeModels.asStateFlow()
 
     private val _isCloudGenerating = MutableStateFlow(false)
     val isCloudGenerating: StateFlow<Boolean> = _isCloudGenerating.asStateFlow()
@@ -116,6 +132,24 @@ class ChatRepository(
         }
     }
 
+    suspend fun switchProvider(provider: AiProvider) {
+        val prefs = settingsDataStore.settingsFlow.first()
+        settingsDataStore.setActiveProvider(provider)
+        if (provider == AiProvider.LOCAL) {
+            val currentLoaded = _activeLocalModel.value
+            if (currentLoaded == null || llamaEngine.loadedModelPath != currentLoaded.localPath) {
+                val target = if (prefs.activeModelId.isNotBlank()) {
+                    localModelDao.getById(prefs.activeModelId)
+                } else {
+                    localModelDao.getAll().firstOrNull()
+                }
+                if (target != null && File(target.localPath).exists()) {
+                    loadLocalModel(target)
+                }
+            }
+        }
+    }
+
     suspend fun loadLocalModel(model: LocalModelEntity) {
         val prefs = settingsDataStore.settingsFlow.first()
         val config = GenerationConfig(
@@ -158,6 +192,10 @@ class ChatRepository(
                     val defaultText = models.firstOrNull { it.capability == GeminiCapability.TEXT } ?: models.first()
                     settingsDataStore.setActiveGeminiModel(defaultText.id)
                 }
+                val imgModels = models.filter { it.capability == GeminiCapability.IMAGE }
+                if (imgModels.isNotEmpty() && prefs.geminiImageModel.isBlank()) {
+                    settingsDataStore.setGeminiImageModel(imgModels.first().id)
+                }
                 val ttsModels = models.filter { it.capability == GeminiCapability.TTS }
                 if (ttsModels.isNotEmpty() && ttsModels.none { it.id == prefs.geminiTtsModel }) {
                     settingsDataStore.setGeminiTtsConfig(ttsModels.first().id, prefs.geminiTtsVoice)
@@ -170,6 +208,38 @@ class ChatRepository(
             }
         }
         throw lastError ?: IOException("Unable to load Gemini models")
+    }
+
+    suspend fun refreshCodexModels(): List<RemoteModelOption> {
+        val prefs = settingsDataStore.settingsFlow.first()
+        if (prefs.codexApiKey.isBlank()) return emptyList()
+        val list = openAiApi.listOpenAiModels(prefs.codexBaseUrl, prefs.codexApiKey)
+        _codexModels.value = list
+        if (prefs.codexModel.isBlank() && list.isNotEmpty()) {
+            settingsDataStore.setCodexConfig(prefs.codexApiKey, prefs.codexBaseUrl, list.first().id)
+        }
+        return list
+    }
+
+    suspend fun refreshClaudeModels(): List<RemoteModelOption> {
+        val prefs = settingsDataStore.settingsFlow.first()
+        if (prefs.claudeApiKey.isBlank()) return emptyList()
+        val list = openAiApi.listAnthropicModels(prefs.claudeBaseUrl, prefs.claudeApiKey)
+        _claudeModels.value = list
+        if (prefs.claudeModel.isBlank() && list.isNotEmpty()) {
+            settingsDataStore.setClaudeConfig(prefs.claudeApiKey, prefs.claudeBaseUrl, list.first().id)
+        }
+        return list
+    }
+
+    suspend fun refreshOpenCodeModels(): List<RemoteModelOption> {
+        val prefs = settingsDataStore.settingsFlow.first()
+        val list = openAiApi.listOpenAiModels(prefs.openCodeBaseUrl, prefs.openCodeApiKey)
+        _openCodeModels.value = list
+        if (prefs.openCodeModel.isBlank() && list.isNotEmpty()) {
+            settingsDataStore.setOpenCodeConfig(prefs.openCodeApiKey, prefs.openCodeBaseUrl, list.first().id)
+        }
+        return list
     }
 
     suspend fun unloadCurrentModel() {
@@ -187,38 +257,96 @@ class ChatRepository(
         localModelDao.deleteById(model.modelId)
     }
 
+    fun resolveToolApproval(approved: Boolean, allowAlwaysForSession: Boolean = false) {
+        agentToolExecutor.resolveApproval(approved, allowAlwaysForSession)
+    }
+
+    private fun buildEffectiveSystemPrompt(prefs: AppSettings, includeTools: Boolean): String {
+        val parts = mutableListOf<String>()
+        parts += prefs.systemPrompt.ifBlank { AppSettings.DEFAULT_SYSTEM_PROMPT }
+        if (prefs.userName.isNotBlank() && prefs.userName != "Explorer") {
+            parts += "User Name: ${prefs.userName} (${prefs.userHandle})"
+        }
+        if (prefs.userBio.isNotBlank()) {
+            parts += "User Bio: ${prefs.userBio}"
+        }
+        if (prefs.globalContext.isNotBlank()) {
+            parts += "[Global User Instructions]\n${prefs.globalContext}"
+        }
+        if (prefs.memories.isNotEmpty()) {
+            val memText = prefs.memories.take(12).joinToString("\n") { "- ${it.title}: ${it.content}" }
+            parts += "[Saved Agent Memories]\n$memText"
+        }
+        if (includeTools && prefs.agentModeEnabled) {
+            parts += agentToolExecutor.buildAgentToolsInstruction()
+        }
+        return parts.joinToString("\n\n")
+    }
+
     suspend fun sendMessageAndStream(
         conversationId: Long,
         userText: String,
-        attachedImageUri: Uri? = null
+        attachedImageUri: Uri? = null,
+        attachedWorkspaceFileText: String? = null
     ) {
         val prefsInitial = settingsDataStore.settingsFlow.first()
-        val useGemini = prefsInitial.activeProvider == AiProvider.GEMINI && prefsInitial.geminiApiKeys.isNotEmpty()
-        if (useGemini && prefsInitial.activeGeminiModel.isBlank()) {
+        var provider = prefsInitial.activeProvider
+
+        if (provider == AiProvider.GEMINI && prefsInitial.geminiApiKeys.isNotEmpty() && prefsInitial.activeGeminiModel.isBlank()) {
             refreshGeminiModels()
         }
         val prefs = settingsDataStore.settingsFlow.first()
 
-        val activeDisplayName = if (useGemini) {
-            if (prefs.activeGeminiModel.isBlank()) {
-                throw IllegalStateException("No Gemini model loaded from your API key. Tap Refresh in model selector.")
+        val activeDisplayName = when (provider) {
+            AiProvider.GEMINI -> {
+                if (prefs.geminiApiKeys.isEmpty()) throw IllegalStateException("Add a Google Gemini API key in Settings first.")
+                if (prefs.activeGeminiModel.isBlank()) throw IllegalStateException("No Gemini model selected.")
+                "Gemini (${prefs.activeGeminiModel})"
             }
-            "Gemini (${prefs.activeGeminiModel})"
-        } else {
-            val local = _activeLocalModel.value
-                ?: throw IllegalStateException("Please load an offline Hugging Face model or add a Google Gemini API key.")
-            local.displayName
+            AiProvider.CODEX -> {
+                if (prefs.codexApiKey.isBlank() || prefs.codexModel.isBlank()) {
+                    throw IllegalStateException("Configure Codex/OpenAI API key & model in Settings → Providers.")
+                }
+                "Codex (${prefs.codexModel})"
+            }
+            AiProvider.CLAUDE -> {
+                if (prefs.claudeApiKey.isBlank() || prefs.claudeModel.isBlank()) {
+                    throw IllegalStateException("Configure Claude API key & model in Settings → Providers.")
+                }
+                "Claude (${prefs.claudeModel})"
+            }
+            AiProvider.OPENCODE -> {
+                if (prefs.openCodeModel.isBlank()) {
+                    throw IllegalStateException("Configure OpenCode/DeepSeek endpoint & model in Settings → Providers.")
+                }
+                "OpenCode (${prefs.openCodeModel})"
+            }
+            AiProvider.LOCAL -> {
+                val local = _activeLocalModel.value
+                    ?: throw IllegalStateException("Load an offline GGUF model in Models tab, or switch provider above.")
+                local.displayName
+            }
         }
 
         val userImageData = attachedImageUri?.let { readAndSaveUserImage(it) }
         val priorMessages = messageDao.getByConversation(conversationId)
         val turns = priorMessages.map { ChatTurn(role = it.role, content = it.content) }
 
-        if (!useGemini) {
-            if (syncedConversationId != conversationId || syncedSystemPrompt != prefs.systemPrompt) {
-                llamaEngine.syncConversation(prefs.systemPrompt, turns)
+        val fullUserPrompt = buildString {
+            append(userText.trim())
+            if (!attachedWorkspaceFileText.isNullOrBlank()) {
+                append("\n\n")
+                append(attachedWorkspaceFileText.trim())
+            }
+        }
+
+        val effectiveSystem = buildEffectiveSystemPrompt(prefs, includeTools = true)
+
+        if (provider == AiProvider.LOCAL) {
+            if (syncedConversationId != conversationId || syncedSystemPrompt != effectiveSystem) {
+                llamaEngine.syncConversation(effectiveSystem, turns)
                 syncedConversationId = conversationId
-                syncedSystemPrompt = prefs.systemPrompt
+                syncedSystemPrompt = effectiveSystem
             }
         } else {
             syncedConversationId = null
@@ -227,18 +355,17 @@ class ChatRepository(
         if (priorMessages.isEmpty()) {
             val title = userText.trim().replace("\n", " ").take(42).let {
                 if (userText.trim().length > 42) "$it…" else it
-            }
+            }.ifBlank { "New Chat" }
             conversationDao.updateTitle(conversationId, title)
         } else {
             conversationDao.touch(conversationId)
         }
 
-        val cleanUserText = userText.trim()
         messageDao.insert(
             MessageEntity(
                 conversationId = conversationId,
                 role = "user",
-                content = cleanUserText,
+                content = fullUserPrompt,
                 imagePath = userImageData?.savedPath
             )
         )
@@ -257,75 +384,149 @@ class ChatRepository(
         var lastDbUpdateMs = startMs
         var generatedImagePath: String? = null
 
+        suspend fun appendChunkAndSync(chunk: String) {
+            sb.append(chunk)
+            chunkCount++
+            val now = System.currentTimeMillis()
+            if (now - lastDbUpdateMs >= 80L) {
+                messageDao.updateOutput(assistantMsgId, sb.toString())
+                lastDbUpdateMs = now
+            }
+        }
+
         try {
-            if (useGemini) {
+            if (provider != AiProvider.LOCAL) {
                 _isCloudGenerating.value = true
-                val capability = geminiApi.detectCapability(prefs.activeGeminiModel, prefs.activeGeminiModel)
-                when (capability) {
-                    GeminiCapability.IMAGE -> {
-                        val imgRes = generateGeminiImageWithRotation(
-                            prefs = prefs,
-                            prompt = cleanUserText,
-                            inputImageBase64 = userImageData?.base64,
-                            inputImageMimeType = userImageData?.mimeType
-                        )
-                        sb.append(imgRes.text)
-                        if (imgRes.imageBytes != null) {
-                            generatedImagePath = saveGeneratedImage(assistantMsgId, imgRes.imageBytes, imgRes.mimeType)
+            }
+
+            // Image command routing when Gemini Image model is configured
+            val isImagineCmd = fullUserPrompt.startsWith("/imagine ", ignoreCase = true)
+            if (provider == AiProvider.GEMINI && (isImagineCmd || geminiApi.detectCapability(prefs.activeGeminiModel, prefs.activeGeminiModel) == GeminiCapability.IMAGE)) {
+                val imgModel = if (isImagineCmd && prefs.geminiImageModel.isNotBlank()) {
+                    prefs.geminiImageModel
+                } else {
+                    prefs.activeGeminiModel
+                }
+                val imgPrompt = if (isImagineCmd) fullUserPrompt.removePrefix("/imagine ").trim() else fullUserPrompt
+                val imgRes = generateGeminiImageWithRotation(
+                    prefs = prefs,
+                    modelId = imgModel,
+                    prompt = imgPrompt,
+                    inputImageBase64 = userImageData?.base64,
+                    inputImageMimeType = userImageData?.mimeType
+                )
+                sb.append(imgRes.text)
+                if (imgRes.imageBytes != null) {
+                    generatedImagePath = saveGeneratedImage(assistantMsgId, imgRes.imageBytes, imgRes.mimeType)
+                }
+            } else if (provider == AiProvider.GEMINI && geminiApi.detectCapability(prefs.activeGeminiModel, prefs.activeGeminiModel) == GeminiCapability.TTS) {
+                sb.append(fullUserPrompt)
+                voiceManager.speak(assistantMsgId, fullUserPrompt, forceGeminiTtsModel = prefs.activeGeminiModel)
+            } else {
+                // Standard / Agentic Tool Loop (up to 4 iterations)
+                var currentPrompt = fullUserPrompt
+                var workingHistory = turns
+                var step = 0
+                while (step < 4) {
+                    step++
+                    val stepBuffer = StringBuilder()
+                    suspend fun emitStepChunk(chunk: String) {
+                        stepBuffer.append(chunk)
+                        appendChunkAndSync(chunk)
+                    }
+
+                    when (provider) {
+                        AiProvider.GEMINI -> {
+                            streamGeminiWithKeyRotation(
+                                prefs = prefs,
+                                systemPrompt = effectiveSystem,
+                                history = workingHistory,
+                                userText = currentPrompt,
+                                imageBase64 = if (step == 1) userImageData?.base64 else null,
+                                imageMimeType = if (step == 1) userImageData?.mimeType else null,
+                                onChunk = ::emitStepChunk
+                            )
+                        }
+                        AiProvider.CODEX -> {
+                            openAiApi.streamOpenAiChat(
+                                baseUrl = prefs.codexBaseUrl,
+                                apiKey = prefs.codexApiKey,
+                                modelId = prefs.codexModel,
+                                systemPrompt = effectiveSystem,
+                                history = workingHistory,
+                                userPrompt = currentPrompt,
+                                temperature = prefs.temperature,
+                                topP = prefs.topP,
+                                maxTokens = prefs.maxTokens
+                            ).collect { emitStepChunk(it) }
+                        }
+                        AiProvider.CLAUDE -> {
+                            openAiApi.streamAnthropicChat(
+                                baseUrl = prefs.claudeBaseUrl,
+                                apiKey = prefs.claudeApiKey,
+                                modelId = prefs.claudeModel,
+                                systemPrompt = effectiveSystem,
+                                history = workingHistory,
+                                userPrompt = currentPrompt,
+                                temperature = prefs.temperature,
+                                maxTokens = prefs.maxTokens
+                            ).collect { emitStepChunk(it) }
+                        }
+                        AiProvider.OPENCODE -> {
+                            openAiApi.streamOpenAiChat(
+                                baseUrl = prefs.openCodeBaseUrl,
+                                apiKey = prefs.openCodeApiKey,
+                                modelId = prefs.openCodeModel,
+                                systemPrompt = effectiveSystem,
+                                history = workingHistory,
+                                userPrompt = currentPrompt,
+                                temperature = prefs.temperature,
+                                topP = prefs.topP,
+                                maxTokens = prefs.maxTokens
+                            ).collect { emitStepChunk(it) }
+                        }
+                        AiProvider.LOCAL -> {
+                            llamaEngine.updateSampling(prefs.temperature, prefs.topP)
+                            llamaEngine.generateResponse(currentPrompt, prefs.maxTokens).collect { chunk ->
+                                emitStepChunk(chunk)
+                            }
                         }
                     }
-                    GeminiCapability.TTS -> {
-                        sb.append(cleanUserText)
-                        voiceManager.speak(assistantMsgId, cleanUserText, forceGeminiTtsModel = prefs.activeGeminiModel)
-                    }
-                    else -> {
-                        streamGeminiWithKeyRotation(
-                            prefs = prefs,
-                            history = turns,
-                            userText = cleanUserText,
-                            imageBase64 = userImageData?.base64,
-                            imageMimeType = userImageData?.mimeType,
-                            onChunk = { chunk ->
-                                sb.append(chunk)
-                                chunkCount++
-                                val now = System.currentTimeMillis()
-                                if (now - lastDbUpdateMs >= 80L) {
-                                    messageDao.updateOutput(assistantMsgId, sb.toString())
-                                    lastDbUpdateMs = now
-                                }
-                            }
-                        )
-                    }
-                }
-            } else {
-                llamaEngine.updateSampling(prefs.temperature, prefs.topP)
-                llamaEngine.generateResponse(cleanUserText, prefs.maxTokens).collect { chunk ->
-                    sb.append(chunk)
-                    chunkCount++
-                    val now = System.currentTimeMillis()
-                    if (now - lastDbUpdateMs >= 80L) {
-                        messageDao.updateOutput(assistantMsgId, sb.toString())
-                        lastDbUpdateMs = now
-                    }
+
+                    val stepText = stepBuffer.toString()
+                    val toolCall = if (prefs.agentModeEnabled) agentToolExecutor.parseToolCall(stepText) else null
+                    if (toolCall == null) break
+
+                    val toolResult = agentToolExecutor.executeTool(toolCall, prefs.autoApproveSafeTools)
+                    val formattedResult = "\n\n```tool:${toolCall.name}\n$toolResult\n```\n\n"
+                    sb.append(formattedResult)
+                    messageDao.updateOutput(assistantMsgId, sb.toString())
+
+                    workingHistory = workingHistory +
+                        ChatTurn("user", currentPrompt) +
+                        ChatTurn("assistant", stepText)
+                    currentPrompt = "Tool `${toolCall.name}` returned:\n$toolResult\nContinue answering the user's request cleanly."
                 }
             }
 
             val elapsedSec = ((System.currentTimeMillis() - startMs).coerceAtLeast(1L)) / 1000f
-            val tps = if (!useGemini && chunkCount > 0) chunkCount / elapsedSec else null
+            val tps = if (provider == AiProvider.LOCAL && chunkCount > 0) chunkCount / elapsedSec else null
             val finalText = sb.toString().trimEnd().ifEmpty { "(Stopped before output)" }
             messageDao.updateOutput(assistantMsgId, finalText, tps, generatedImagePath)
             conversationDao.touch(conversationId)
 
             if (prefs.autoSpeakReplies && finalText != "(Stopped before output)" &&
-                geminiApi.detectCapability(prefs.activeGeminiModel, prefs.activeGeminiModel) != GeminiCapability.TTS
+                !(provider == AiProvider.GEMINI && geminiApi.detectCapability(prefs.activeGeminiModel, prefs.activeGeminiModel) == GeminiCapability.TTS)
             ) {
                 voiceManager.speak(assistantMsgId, finalText)
             }
         } catch (e: CancellationException) {
+            agentToolExecutor.resetSessionApprovals()
             val partial = sb.toString().trimEnd().ifEmpty { "(Stopped)" }
             messageDao.updateOutput(assistantMsgId, partial)
             throw e
         } catch (t: Throwable) {
+            agentToolExecutor.resetSessionApprovals()
             if (sb.isNotEmpty()) {
                 messageDao.updateOutput(assistantMsgId, sb.toString(), null, generatedImagePath)
             } else {
@@ -334,6 +535,36 @@ class ChatRepository(
             throw t
         } finally {
             _isCloudGenerating.value = false
+        }
+    }
+
+    suspend fun enhancePrompt(rawPrompt: String): String {
+        val trimmed = rawPrompt.trim()
+        if (trimmed.isEmpty()) return rawPrompt
+        val prefs = settingsDataStore.settingsFlow.first()
+        val sys = "You rewrite user prompts to be clearer, better structured, and actionable. Return ONLY the improved prompt text."
+        val reqPrompt = "Improve this prompt without changing its goal:\n\n$trimmed"
+        val sb = StringBuilder()
+        runCatching {
+            when (prefs.activeProvider) {
+                AiProvider.GEMINI -> if (prefs.geminiApiKeys.isNotEmpty() && prefs.activeGeminiModel.isNotBlank()) {
+                    streamGeminiWithKeyRotation(prefs, sys, emptyList(), reqPrompt, null, null) { sb.append(it) }
+                }
+                AiProvider.CODEX -> if (prefs.codexApiKey.isNotBlank() && prefs.codexModel.isNotBlank()) {
+                    openAiApi.streamOpenAiChat(prefs.codexBaseUrl, prefs.codexApiKey, prefs.codexModel, sys, emptyList(), reqPrompt, 0.3f, 0.9f, 512).collect { sb.append(it) }
+                }
+                AiProvider.CLAUDE -> if (prefs.claudeApiKey.isNotBlank() && prefs.claudeModel.isNotBlank()) {
+                    openAiApi.streamAnthropicChat(prefs.claudeBaseUrl, prefs.claudeApiKey, prefs.claudeModel, sys, emptyList(), reqPrompt, 0.3f, 512).collect { sb.append(it) }
+                }
+                AiProvider.OPENCODE -> if (prefs.openCodeModel.isNotBlank()) {
+                    openAiApi.streamOpenAiChat(prefs.openCodeBaseUrl, prefs.openCodeApiKey, prefs.openCodeModel, sys, emptyList(), reqPrompt, 0.3f, 0.9f, 512).collect { sb.append(it) }
+                }
+                AiProvider.LOCAL -> {}
+            }
+        }
+        val enhanced = sb.toString().trim()
+        return enhanced.ifBlank {
+            "$trimmed\n\nPlease break down the answer step by step with concrete examples."
         }
     }
 
@@ -366,6 +597,7 @@ class ChatRepository(
 
     private suspend fun generateGeminiImageWithRotation(
         prefs: AppSettings,
+        modelId: String,
         prompt: String,
         inputImageBase64: String?,
         inputImageMimeType: String?
@@ -381,7 +613,7 @@ class ChatRepository(
                 }
                 return geminiApi.generateImage(
                     apiKey = keys[idx],
-                    modelId = prefs.activeGeminiModel,
+                    modelId = modelId,
                     prompt = prompt,
                     inputImageBase64 = inputImageBase64,
                     inputImageMimeType = inputImageMimeType
@@ -398,6 +630,7 @@ class ChatRepository(
 
     private suspend fun streamGeminiWithKeyRotation(
         prefs: AppSettings,
+        systemPrompt: String,
         history: List<ChatTurn>,
         userText: String,
         imageBase64: String?,
@@ -416,7 +649,7 @@ class ChatRepository(
                 geminiApi.streamGenerateContent(
                     apiKey = keys[idx],
                     modelId = prefs.activeGeminiModel,
-                    systemPrompt = prefs.systemPrompt,
+                    systemPrompt = systemPrompt,
                     history = history,
                     userPrompt = userText,
                     temperature = prefs.temperature,
@@ -441,6 +674,7 @@ class ChatRepository(
 
     fun stopGeneration() {
         llamaEngine.stopGeneration()
+        agentToolExecutor.resetSessionApprovals()
         _isCloudGenerating.value = false
     }
 

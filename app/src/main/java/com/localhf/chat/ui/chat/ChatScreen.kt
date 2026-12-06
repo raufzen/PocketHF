@@ -61,7 +61,9 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -79,13 +81,17 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -156,6 +162,9 @@ import com.localhf.chat.data.local.MessageEntity
 import com.localhf.chat.data.model.HfModelUtils
 import com.localhf.chat.data.remote.GeminiCapability
 import com.localhf.chat.data.remote.GeminiModelInfo
+import com.localhf.chat.data.remote.RemoteModelOption
+import com.localhf.chat.ui.jarvis.JarvisDialog
+import com.localhf.chat.ui.profile.ProfileAvatar
 import com.localhf.chat.ui.theme.LocalPocketColors
 import com.localhf.chat.ui.theme.PocketColors
 import com.localhf.llama.EngineState
@@ -178,6 +187,9 @@ private val SLASH_COMMANDS = listOf(
     SlashCommandItem("/code", "Write clean production code", "Write clean, well-structured code for:\n"),
     SlashCommandItem("/explain", "Explain a topic step by step", "Explain this step-by-step in simple terms:\n"),
     SlashCommandItem("/translate", "Translate to English / Hinglish", "Translate this naturally into English and Hinglish:\n"),
+    SlashCommandItem("/imagine", "Generate an image with Gemini Image model", "/imagine "),
+    SlashCommandItem("/jarvis", "Open Jarvis Voice Assistant"),
+    SlashCommandItem("/workspace", "Open Built-in Linux Terminal & Files"),
     SlashCommandItem("/export", "Copy full chat as Markdown"),
     SlashCommandItem("/models", "Open Hugging Face Models"),
     SlashCommandItem("/settings", "Open Settings & Themes")
@@ -188,13 +200,21 @@ private val SLASH_COMMANDS = listOf(
 fun ChatScreen(
     viewModel: ChatViewModel,
     onNavigateToModels: () -> Unit,
-    onNavigateToSettings: () -> Unit
+    onNavigateToWorkspace: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onOpenProfile: () -> Unit,
+    launchJarvisRequested: Boolean = false,
+    onConsumeLaunchJarvis: () -> Unit = {}
 ) {
     val engineState by viewModel.engineState.collectAsStateWithLifecycle()
     val isCloudGenerating by viewModel.isCloudGenerating.collectAsStateWithLifecycle()
     val activeModel by viewModel.activeModel.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val geminiModels by viewModel.geminiModels.collectAsStateWithLifecycle()
+    val codexModels by viewModel.codexModels.collectAsStateWithLifecycle()
+    val claudeModels by viewModel.claudeModels.collectAsStateWithLifecycle()
+    val openCodeModels by viewModel.openCodeModels.collectAsStateWithLifecycle()
+    val pendingToolApproval by viewModel.pendingToolApproval.collectAsStateWithLifecycle()
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val currentConvId by viewModel.currentConversationId.collectAsStateWithLifecycle()
@@ -202,6 +222,8 @@ fun ChatScreen(
     val localModels by viewModel.localModels.collectAsStateWithLifecycle()
     val inputText by viewModel.inputText.collectAsStateWithLifecycle()
     val attachedImageUri by viewModel.attachedImageUri.collectAsStateWithLifecycle()
+    val attachedWorkspaceFile by viewModel.attachedFile.collectAsStateWithLifecycle()
+    val isEnhancingPrompt by viewModel.isEnhancingPrompt.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val quotaPrompt by viewModel.quotaExhaustedPrompt.collectAsStateWithLifecycle()
 
@@ -216,11 +238,26 @@ fun ChatScreen(
     var showModelPicker by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showVoiceCall by remember { mutableStateOf(false) }
+    var drawerSearch by remember { mutableStateOf("") }
+
+    LaunchedEffect(launchJarvisRequested) {
+        if (launchJarvisRequested) {
+            showVoiceCall = true
+            onConsumeLaunchJarvis()
+        }
+    }
 
     val usingGemini = settings.activeProvider == AiProvider.GEMINI && settings.geminiApiKeys.isNotEmpty()
-    val isModelReady = usingGemini || activeModel != null
+    val isCloudProvider = settings.activeProvider != AiProvider.LOCAL
+    val isModelReady = when (settings.activeProvider) {
+        AiProvider.LOCAL -> activeModel != null
+        AiProvider.GEMINI -> settings.geminiApiKeys.isNotEmpty()
+        AiProvider.CODEX -> settings.codexApiKey.isNotBlank() && settings.codexModel.isNotBlank()
+        AiProvider.CLAUDE -> settings.claudeApiKey.isNotBlank() && settings.claudeModel.isNotBlank()
+        AiProvider.OPENCODE -> settings.openCodeModel.isNotBlank()
+    }
     val isGenerating = isCloudGenerating || engineState is EngineState.Generating || engineState is EngineState.ProcessingPrompt
-    val isLoadingModel = !usingGemini && engineState is EngineState.LoadingModel
+    val isLoadingModel = settings.activeProvider == AiProvider.LOCAL && engineState is EngineState.LoadingModel
 
     val showJumpToBottom by remember {
         derivedStateOf {
@@ -287,13 +324,13 @@ fun ChatScreen(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier.width(300.dp),
+                modifier = Modifier.width(305.dp),
                 drawerContainerColor = pColors.surface
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -311,12 +348,29 @@ fun ChatScreen(
                         Icon(Icons.Default.Add, contentDescription = "New Chat")
                     }
                 }
+                OutlinedTextField(
+                    value = drawerSearch,
+                    onValueChange = { drawerSearch = it },
+                    placeholder = { Text("Search chats…") },
+                    leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
                 HorizontalDivider(color = pColors.border)
+                val filteredConversations = remember(conversations, drawerSearch, settings.pinnedConversationIds) {
+                    conversations
+                        .filter { drawerSearch.isBlank() || it.title.contains(drawerSearch, ignoreCase = true) }
+                        .sortedByDescending { settings.pinnedConversationIds.contains(it.id) }
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(8.dp)
                 ) {
-                    items(conversations, key = { "conv_${it.id}" }) { conv ->
+                    items(filteredConversations, key = { "conv_${it.id}" }) { conv ->
+                        val isPinned = settings.pinnedConversationIds.contains(conv.id)
                         NavigationDrawerItem(
                             label = {
                                 Text(
@@ -331,21 +385,68 @@ fun ChatScreen(
                                 scope.launch { drawerState.close() }
                             },
                             badge = {
-                                if (conversations.size > 1) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
-                                        onClick = { viewModel.deleteConversation(conv.id) },
-                                        modifier = Modifier.size(28.dp)
+                                        onClick = { viewModel.togglePinConversation(conv.id) },
+                                        modifier = Modifier.size(26.dp)
                                     ) {
                                         Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "Delete chat",
-                                            modifier = Modifier.size(16.dp)
+                                            if (isPinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                                            contentDescription = "Pin chat",
+                                            tint = if (isPinned) pColors.accent else pColors.textMuted,
+                                            modifier = Modifier.size(15.dp)
                                         )
+                                    }
+                                    if (conversations.size > 1) {
+                                        IconButton(
+                                            onClick = { viewModel.deleteConversation(conv.id) },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Delete chat",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
                                     }
                                 }
                             },
                             modifier = Modifier.padding(vertical = 2.dp)
                         )
+                    }
+                }
+                HorizontalDivider(color = pColors.border)
+                Surface(
+                    color = pColors.card,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            scope.launch { drawerState.close() }
+                            onOpenProfile()
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ProfileAvatar(settings.userAvatarPath, settings.userName, sizeDp = 38)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                settings.userName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${settings.userHandle} • ${settings.activeProvider.badge}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pColors.textMuted,
+                                maxLines = 1
+                            )
+                        }
+                        Icon(Icons.Default.Settings, "Profile", tint = pColors.textSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -376,7 +477,10 @@ fun ChatScreen(
                             ) {
                                 val (dotColor, statusLabel) = when {
                                     isGenerating -> pColors.warning to "Generating…"
-                                    usingGemini -> pColors.info to "Gemini"
+                                    settings.activeProvider == AiProvider.GEMINI && settings.geminiApiKeys.isNotEmpty() -> pColors.info to "Gemini"
+                                    settings.activeProvider == AiProvider.CODEX -> pColors.accentAlt to "Codex"
+                                    settings.activeProvider == AiProvider.CLAUDE -> pColors.accent to "Claude"
+                                    settings.activeProvider == AiProvider.OPENCODE -> pColors.info to "OpenCode"
                                     engineState is EngineState.ModelReady -> pColors.success to "Offline"
                                     engineState is EngineState.LoadingModel -> pColors.warning to "Loading…"
                                     engineState is EngineState.Error -> pColors.danger to "Error"
@@ -391,10 +495,12 @@ fun ChatScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
-                                        text = when {
-                                            usingGemini -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
-                                            activeModel != null -> activeModel!!.displayName
-                                            else -> "PocketHF"
+                                        text = when (settings.activeProvider) {
+                                            AiProvider.GEMINI -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
+                                            AiProvider.CODEX -> settings.codexModel.ifBlank { "Codex / OpenAI" }
+                                            AiProvider.CLAUDE -> settings.claudeModel.ifBlank { "Claude" }
+                                            AiProvider.OPENCODE -> settings.openCodeModel.ifBlank { "OpenCode / DeepSeek" }
+                                            AiProvider.LOCAL -> activeModel?.displayName ?: "PocketHF Local"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
@@ -450,9 +556,16 @@ fun ChatScreen(
                     if (messages.isEmpty()) {
                         EmptyChatView(
                             modifier = Modifier.fillMaxSize(),
+                            activeProvider = settings.activeProvider,
+                            isModelReady = isModelReady,
                             activeModel = activeModel,
-                            usingGemini = usingGemini,
-                            activeGeminiModel = settings.activeGeminiModel,
+                            activeCloudModelName = when (settings.activeProvider) {
+                                AiProvider.GEMINI -> settings.activeGeminiModel
+                                AiProvider.CODEX -> settings.codexModel
+                                AiProvider.CLAUDE -> settings.claudeModel
+                                AiProvider.OPENCODE -> settings.openCodeModel
+                                AiProvider.LOCAL -> ""
+                            },
                             localModelsCount = localModels.size,
                             isLoadingModel = isLoadingModel,
                             onOpenModels = onNavigateToModels,
@@ -531,9 +644,14 @@ fun ChatScreen(
                 val slashQuery = if (inputText.startsWith("/") && !inputText.contains(" ") && !inputText.contains("\n")) {
                     inputText.lowercase()
                 } else null
-                val matchingSlash = remember(slashQuery) {
+                val allSlash = remember(settings.customSlashCommands) {
+                    SLASH_COMMANDS + settings.customSlashCommands.map {
+                        SlashCommandItem("/${it.command}", it.description, it.template)
+                    }
+                }
+                val matchingSlash = remember(slashQuery, allSlash) {
                     if (slashQuery == null) emptyList()
-                    else SLASH_COMMANDS.filter { it.command.startsWith(slashQuery) }
+                    else allSlash.filter { it.command.startsWith(slashQuery) }
                 }
 
                 AnimatedVisibility(visible = matchingSlash.isNotEmpty()) {
@@ -547,7 +665,7 @@ fun ChatScreen(
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                            matchingSlash.forEach { item ->
+                            matchingSlash.take(8).forEach { item ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -560,6 +678,14 @@ fun ChatScreen(
                                                 "/models" -> {
                                                     viewModel.updateInput("")
                                                     onNavigateToModels()
+                                                }
+                                                "/workspace" -> {
+                                                    viewModel.updateInput("")
+                                                    onNavigateToWorkspace()
+                                                }
+                                                "/jarvis" -> {
+                                                    viewModel.updateInput("")
+                                                    showVoiceCall = true
                                                 }
                                                 "/settings" -> {
                                                     viewModel.updateInput("")
@@ -600,6 +726,59 @@ fun ChatScreen(
                     }
                 }
 
+                // Agent Tool Approval Banner
+                pendingToolApproval?.let { req ->
+                    Surface(
+                        color = pColors.card,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.5.dp, pColors.warning),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Security, null, tint = pColors.warning, modifier = Modifier.size(18.dp))
+                                Text(req.summary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = pColors.textPrimary)
+                            }
+                            Text(req.details, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = pColors.textMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { viewModel.approveToolCall(false) }) { Text("Allow Once") }
+                                OutlinedButton(onClick = { viewModel.approveToolCall(true) }) { Text("Allow Session") }
+                                TextButton(onClick = { viewModel.denyToolCall() }) { Text("Deny", color = pColors.danger) }
+                            }
+                        }
+                    }
+                }
+
+                // Attached Workspace File Chip
+                attachedWorkspaceFile?.let { file ->
+                    Surface(
+                        color = pColors.card,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, pColors.accent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.AttachFile, null, tint = pColors.accent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Attached: ${file.name}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            IconButton(onClick = { viewModel.clearAttachedWorkspaceFile() }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
                 // Attached Image Preview Chip
                 if (attachedImageUri != null) {
                     Surface(
@@ -632,18 +811,20 @@ fun ChatScreen(
                     pColors = pColors,
                     inputText = inputText,
                     onInputChange = viewModel::updateInput,
-                    placeholder = when {
-                        usingGemini && settings.activeGeminiModel.contains("image", true) -> "Describe an image or type /…"
-                        usingGemini && settings.activeGeminiModel.contains("tts", true) -> "Type text for Gemini to speak…"
-                        usingGemini -> "Message ${settings.activeGeminiModel.ifBlank { "Gemini" }} or type /…"
-                        activeModel != null -> "Ask anything offline or type /…"
-                        else -> "Tap above to select a model…"
+                    placeholder = when (settings.activeProvider) {
+                        AiProvider.GEMINI -> if (settings.activeGeminiModel.contains("image", true)) "Describe an image or type /…" else "Message ${settings.activeGeminiModel.ifBlank { "Gemini" }} or type /…"
+                        AiProvider.CODEX -> "Ask Codex (${settings.codexModel.ifBlank { "configure in Settings" }}) or /…"
+                        AiProvider.CLAUDE -> "Ask Claude (${settings.claudeModel.ifBlank { "configure in Settings" }}) or /…"
+                        AiProvider.OPENCODE -> "Ask OpenCode (${settings.openCodeModel.ifBlank { "configure in Settings" }}) or /…"
+                        AiProvider.LOCAL -> if (activeModel != null) "Ask anything offline or type /…" else "Tap above to select a model…"
                     },
                     enabled = !isLoadingModel,
                     isGenerating = isGenerating,
-                    canSend = (inputText.isNotBlank() || attachedImageUri != null) && isModelReady && !isLoadingModel,
+                    isEnhancingPrompt = isEnhancingPrompt,
+                    canSend = (inputText.isNotBlank() || attachedImageUri != null || attachedWorkspaceFile != null) && isModelReady && !isLoadingModel,
                     onPlusClick = { showAttachSheet = true },
                     onMicClick = { triggerVoiceInput() },
+                    onEnhanceClick = { viewModel.enhanceInputPrompt() },
                     onVoiceCallClick = {
                         if (!isModelReady) showModelPicker = true
                         else showVoiceCall = true
@@ -690,6 +871,17 @@ fun ChatScreen(
                 OutlinedButton(
                     onClick = {
                         showAttachSheet = false
+                        onNavigateToWorkspace()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Terminal, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Linux Terminal, Workspace Files & Notes")
+                }
+                OutlinedButton(
+                    onClick = {
+                        showAttachSheet = false
                         onNavigateToModels()
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -707,7 +899,7 @@ fun ChatScreen(
                 ) {
                     Icon(Icons.Default.Settings, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Themes, Gemini Keys & Voice Settings")
+                    Text("Themes, Providers, Keys & Jarvis Settings")
                 }
                 Spacer(Modifier.height(16.dp))
             }
@@ -717,19 +909,44 @@ fun ChatScreen(
     if (showModelPicker) {
         ModelPickerSheet(
             pColors = pColors,
+            activeProvider = settings.activeProvider,
             usingGemini = usingGemini,
             activeLocalModel = activeModel,
             localModels = localModels,
             activeGeminiModel = settings.activeGeminiModel,
             hasGeminiKeys = settings.geminiApiKeys.isNotEmpty(),
             geminiModels = geminiModels,
+            codexModel = settings.codexModel,
+            claudeModel = settings.claudeModel,
+            openCodeModel = settings.openCodeModel,
+            codexModels = codexModels,
+            claudeModels = claudeModels,
+            openCodeModels = openCodeModels,
             onDismiss = { showModelPicker = false },
+            onSwitchProvider = { p ->
+                viewModel.switchProvider(p)
+                if (p == AiProvider.LOCAL && activeModel != null) {
+                    showModelPicker = false
+                }
+            },
             onSelectLocal = {
                 viewModel.loadModel(it)
                 showModelPicker = false
             },
             onSelectGemini = {
                 viewModel.selectGeminiModel(it)
+                showModelPicker = false
+            },
+            onSelectCodex = {
+                viewModel.selectCodexModel(it)
+                showModelPicker = false
+            },
+            onSelectClaude = {
+                viewModel.selectClaudeModel(it)
+                showModelPicker = false
+            },
+            onSelectOpenCode = {
+                viewModel.selectOpenCodeModel(it)
                 showModelPicker = false
             },
             onRefreshGemini = { viewModel.refreshGeminiModels() },
@@ -745,19 +962,31 @@ fun ChatScreen(
     }
 
     if (showVoiceCall) {
-        HandsFreeVoiceCallDialog(
-            pColors = pColors,
-            modelTitle = if (usingGemini) settings.activeGeminiModel else (activeModel?.displayName ?: "PocketHF"),
+        val lastAssistant = messages.lastOrNull { it.role == "assistant" }
+        JarvisDialog(
+            activeProviderLabel = when (settings.activeProvider) {
+                AiProvider.GEMINI -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
+                AiProvider.CODEX -> settings.codexModel.ifBlank { "Codex" }
+                AiProvider.CLAUDE -> settings.claudeModel.ifBlank { "Claude" }
+                AiProvider.OPENCODE -> settings.openCodeModel.ifBlank { "OpenCode" }
+                AiProvider.LOCAL -> activeModel?.displayName ?: "Local GGUF"
+            },
             isGenerating = isGenerating,
             isSpeaking = speakingMessageId != null,
-            lastUserMessage = messages.lastOrNull { it.role == "user" }?.content,
-            lastAssistantMessage = messages.lastOrNull { it.role == "assistant" }?.content,
-            onTapSpeak = { triggerVoiceInput() },
-            onStopAudio = {
+            latestAssistantReply = lastAssistant?.content.orEmpty(),
+            autoListenDefault = settings.jarvisAutoListen,
+            onSendVoicePrompt = { spoken -> viewModel.sendMessage(spoken) },
+            onSwitchProvider = { viewModel.switchProvider(it) },
+            onSpeakLatest = {
+                if (lastAssistant != null && lastAssistant.content.isNotBlank()) {
+                    viewModel.toggleSpeakMessage(lastAssistant.id, lastAssistant.content)
+                }
+            },
+            onStopAll = {
                 viewModel.stopGeneration()
                 viewModel.stopSpeaking()
             },
-            onHangUp = {
+            onDismiss = {
                 viewModel.stopSpeaking()
                 showVoiceCall = false
             }
@@ -806,9 +1035,11 @@ private fun AntiGemComposerBar(
     placeholder: String,
     enabled: Boolean,
     isGenerating: Boolean,
+    isEnhancingPrompt: Boolean,
     canSend: Boolean,
     onPlusClick: () -> Unit,
     onMicClick: () -> Unit,
+    onEnhanceClick: () -> Unit,
     onVoiceCallClick: () -> Unit,
     onSendOrStop: () -> Unit
 ) {
@@ -882,6 +1113,23 @@ private fun AntiGemComposerBar(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.Mic, contentDescription = "Dictate", tint = pColors.onBackground, modifier = Modifier.size(17.dp))
+                        }
+                    }
+
+                    if (inputText.isNotBlank()) {
+                        Surface(
+                            onClick = onEnhanceClick,
+                            color = pColors.fill,
+                            shape = CircleShape,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isEnhancingPrompt) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.AutoFixHigh, contentDescription = "Enhance Prompt", tint = pColors.accent, modifier = Modifier.size(17.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -1089,15 +1337,26 @@ private fun HandsFreeVoiceCallDialog(
 @Composable
 private fun ModelPickerSheet(
     pColors: PocketColors,
+    activeProvider: AiProvider,
     usingGemini: Boolean,
     activeLocalModel: LocalModelEntity?,
     localModels: List<LocalModelEntity>,
     activeGeminiModel: String,
     hasGeminiKeys: Boolean,
     geminiModels: List<GeminiModelInfo>,
+    codexModel: String,
+    claudeModel: String,
+    openCodeModel: String,
+    codexModels: List<RemoteModelOption>,
+    claudeModels: List<RemoteModelOption>,
+    openCodeModels: List<RemoteModelOption>,
     onDismiss: () -> Unit,
+    onSwitchProvider: (AiProvider) -> Unit,
     onSelectLocal: (LocalModelEntity) -> Unit,
     onSelectGemini: (String) -> Unit,
+    onSelectCodex: (String) -> Unit,
+    onSelectClaude: (String) -> Unit,
+    onSelectOpenCode: (String) -> Unit,
     onRefreshGemini: () -> Unit,
     onGoToModels: () -> Unit,
     onGoToSettings: () -> Unit
@@ -1109,25 +1368,85 @@ private fun ModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 560.dp)
+                .heightIn(max = 580.dp)
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
             Text(
-                text = "Select AI Provider & Model",
+                text = "Select AI Engine & Model",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Switch anytime — your chat history stays synced across models.",
+                text = "Instant 1-tap switch between Offline Local and Cloud Harnesses — no key lock-in.",
                 style = MaterialTheme.typography.bodySmall,
                 color = pColors.textSecondary
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+
+            // 5-Provider Instant Switcher Strip
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(AiProvider.entries) { provider ->
+                    FilterChip(
+                        selected = activeProvider == provider,
+                        onClick = { onSwitchProvider(provider) },
+                        label = { Text(provider.badge) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
 
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Codex / Claude / OpenCode quick section
+                if (codexModels.isNotEmpty() || codexModel.isNotBlank() ||
+                    claudeModels.isNotEmpty() || claudeModel.isNotBlank() ||
+                    openCodeModels.isNotEmpty() || openCodeModel.isNotBlank()
+                ) {
+                    item {
+                        Text(
+                            text = "Multi-Agent Harnesses (Codex / Claude / OpenCode)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = pColors.accentAlt,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (codexModel.isNotBlank()) {
+                        item {
+                            val isAct = activeProvider == AiProvider.CODEX
+                            FilterChip(
+                                selected = isAct,
+                                onClick = { onSelectCodex(codexModel) },
+                                label = { Text("Codex: $codexModel") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    if (claudeModel.isNotBlank()) {
+                        item {
+                            val isAct = activeProvider == AiProvider.CLAUDE
+                            FilterChip(
+                                selected = isAct,
+                                onClick = { onSelectClaude(claudeModel) },
+                                label = { Text("Claude: $claudeModel") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    if (openCodeModel.isNotBlank()) {
+                        item {
+                            val isAct = activeProvider == AiProvider.OPENCODE
+                            FilterChip(
+                                selected = isAct,
+                                onClick = { onSelectOpenCode(openCodeModel) },
+                                label = { Text("OpenCode / DeepSeek: $openCodeModel") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
                 item {
                     Text(
                         text = "Offline Local Models (Hugging Face GGUF)",
@@ -1147,7 +1466,7 @@ private fun ModelPickerSheet(
                     }
                 } else {
                     items(localModels, key = { "sheet_local_${it.modelId}" }) { model ->
-                        val isActive = !usingGemini && activeLocalModel?.modelId == model.modelId
+                        val isActive = activeProvider == AiProvider.LOCAL && activeLocalModel?.modelId == model.modelId
                         Card(
                             onClick = { onSelectLocal(model) },
                             colors = CardDefaults.cardColors(
@@ -1328,9 +1647,10 @@ private fun ModelPickerSheet(
 @Composable
 private fun EmptyChatView(
     modifier: Modifier = Modifier,
+    activeProvider: AiProvider,
+    isModelReady: Boolean,
     activeModel: LocalModelEntity?,
-    usingGemini: Boolean,
-    activeGeminiModel: String,
+    activeCloudModelName: String,
     localModelsCount: Int,
     isLoadingModel: Boolean,
     onOpenModels: () -> Unit,
@@ -1339,6 +1659,7 @@ private fun EmptyChatView(
     onPickPrompt: (String) -> Unit
 ) {
     val pColors = LocalPocketColors.current
+    val isCloud = activeProvider != AiProvider.LOCAL && isModelReady
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1354,7 +1675,7 @@ private fun EmptyChatView(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = when {
-                        usingGemini -> Icons.Default.Cloud
+                        isCloud -> Icons.Default.Cloud
                         activeModel != null -> Icons.Default.WifiOff
                         else -> Icons.Default.AutoAwesome
                     },
@@ -1367,7 +1688,7 @@ private fun EmptyChatView(
         Spacer(Modifier.height(14.dp))
         Text(
             text = when {
-                usingGemini -> "Google Gemini Ready"
+                isCloud -> "${activeProvider.displayName} Ready"
                 activeModel != null -> "100% Offline AI Ready"
                 else -> "Welcome to PocketHF"
             },
@@ -1378,10 +1699,10 @@ private fun EmptyChatView(
         Text(
             text = when {
                 isLoadingModel -> "Loading model weights into RAM…"
-                usingGemini -> "Connected to ${activeGeminiModel.ifBlank { "Google Gemini" }}. Chat history stays synced with Offline models!"
+                isCloud -> "Connected to ${activeCloudModelName.ifBlank { activeProvider.displayName }}. Switch back to Local Offline anytime!"
                 activeModel != null -> "Running ${activeModel.displayName} locally on your phone. Zero internet or API fees required."
-                localModelsCount > 0 -> "You have $localModelsCount offline model(s). Select one or connect Google Gemini."
-                else -> "Download or import a Hugging Face GGUF model to run 100% offline, or plug in a free Google AI Studio (Gemini) API key."
+                localModelsCount > 0 -> "You have $localModelsCount offline model(s). Select one or connect Cloud Harnesses."
+                else -> "Download or import a Hugging Face GGUF model to run 100% offline, or plug in Gemini, Codex, Claude, or DeepSeek."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = pColors.textSecondary
@@ -1390,7 +1711,7 @@ private fun EmptyChatView(
 
         if (isLoadingModel) {
             CircularProgressIndicator()
-        } else if (!usingGemini && activeModel == null) {
+        } else if (!isModelReady) {
             if (localModelsCount > 0) {
                 Button(onClick = onOpenModelPicker) {
                     Text("Load Downloaded Model")
@@ -1406,10 +1727,10 @@ private fun EmptyChatView(
             OutlinedButton(onClick = onOpenSettings) {
                 Icon(Icons.Default.Key, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Or Add Free Gemini API Key")
+                Text("Configure Gemini / Codex / Claude")
             }
         } else {
-            val suggestions = if (usingGemini && activeGeminiModel.contains("image", true)) {
+            val suggestions = if (activeProvider == AiProvider.GEMINI && activeCloudModelName.contains("image", true)) {
                 listOf(
                     "A futuristic neon cyberpunk Tokyo street in rain, photorealistic",
                     "A cute robot reading a book under a cozy lamp, 3D render",

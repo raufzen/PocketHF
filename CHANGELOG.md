@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.7
+- **Instant Local ↔ Cloud Engine Switcher (No Lock-In)**: Switch freely between **Local Offline GGUF**, **AntiGravity (Gemini)**, **Codex (OpenAI)**, **Claude (Anthropic)**, and **OpenCode / DeepSeek / Ollama** from the Chat top bar or Settings without losing API keys or loaded GGUF models.
+- **Step-by-Step Gemini Setup Wizard**: Adding a Gemini API key launches a guided 3-step wizard (**Text Model → Next → Image Model → Next → Voice / TTS Model & Speaker**), with the option to keep Local Offline active.
+- **Multi-Agent Harnesses & Tool Approvals**: Connected agents can read/write workspace files, save memories/notes, and run shell commands with explicit **Allow Once / Allow Session / Deny** safety prompts.
+- **Built-in Linux Terminal & Workspace**: New **Workspace** tab with interactive Terminal Console, **GitHub / Hugging Face / Ubuntu Base** Linux rootfs downloader, File Explorer/Editor (with 1-tap Attach to Chat), Notes, Agent Memory, and Custom Slash Commands (`/`).
+- **Jarvis Mode & Quick Settings Tile**: Full hands-free **Jarvis** HUD voice assistant loop with Quick Skills, provider switching by voice, and an Android Quick Settings Tile (`PocketHF Jarvis`).
+- **User Profile & Prompt Enhancer**: Editable User Profile (`Name`, `Handle`, `Bio`, custom `Avatar` photo, `Global Context` instructions), pinned & searchable chat history, and 1-tap Prompt Enhancement (`✨`).
+
 ## v1.0.6
 - **AntiGem-Inspired UI & Theme Gallery**: Added 6 built-in AntiGem palettes (`Discord Slate`, `Amber Night`, `Midnight Aurora`, `Emerald Night`, `Porcelain`, `Breeze Sky`) with live preview cards, Light/Dark/Auto mode switcher, and chat text scaling.
 - **AntiGem Floating Composer Bar**: Redesigned the chat input pill with `+` attachment & quick-action sheet, signature 4-bar waveform button, mic dictation, and rounded send/stop button.

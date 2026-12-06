@@ -1,6 +1,7 @@
 package com.localhf.chat
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -12,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.data.local.AppSettings
@@ -20,6 +22,8 @@ import com.localhf.chat.ui.theme.PocketHfTheme
 
 class MainActivity : ComponentActivity() {
 
+    private val launchJarvisSignal = mutableStateOf(false)
+
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* No-op */ }
@@ -27,6 +31,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
+        if (intent?.getBooleanExtra(EXTRA_LAUNCH_JARVIS, false) == true) {
+            launchJarvisSignal.value = true
+        }
 
         val settingsStore = (application as PocketHfApp).settingsDataStore
 
@@ -60,8 +67,18 @@ class MainActivity : ComponentActivity() {
                 lightThemeId = settings.lightThemeId,
                 darkThemeId = settings.darkThemeId
             ) {
-                PocketHfAppUi()
+                PocketHfAppUi(
+                    launchJarvisRequested = launchJarvisSignal.value,
+                    onConsumeLaunchJarvis = { launchJarvisSignal.value = false }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_LAUNCH_JARVIS, false)) {
+            launchJarvisSignal.value = true
         }
     }
 
@@ -75,5 +92,9 @@ class MainActivity : ComponentActivity() {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_LAUNCH_JARVIS = "com.localhf.chat.LAUNCH_JARVIS"
     }
 }
