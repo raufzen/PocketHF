@@ -534,156 +534,6 @@ private fun EmptyChatView(
     }
 }
 
-private sealed interface MessageSegment {
-    data class TextBlock(val text: String) : MessageSegment
-    data class CodeBlock(val language: String, val code: String) : MessageSegment
-}
-
-private fun splitCodeBlocks(raw: String): List<MessageSegment> {
-    val segments = mutableListOf<MessageSegment>()
-    val lines = raw.lines()
-    val textBuf = StringBuilder()
-    val codeBuf = StringBuilder()
-    var inCode = false
-    var lang = ""
-
-    for (line in lines) {
-        val trimmed = line.trimStart()
-        if (trimmed.startsWith("```")) {
-            if (!inCode) {
-                if (textBuf.isNotEmpty()) {
-                    segments.add(MessageSegment.TextBlock(textBuf.toString().trimEnd()))
-                    textBuf.clear()
-                }
-                lang = trimmed.removePrefix("```").trim()
-                inCode = true
-            } else {
-                segments.add(MessageSegment.CodeBlock(lang, codeBuf.toString().trimEnd()))
-                codeBuf.clear()
-                lang = ""
-                inCode = false
-            }
-        } else if (inCode) {
-            if (codeBuf.isNotEmpty()) codeBuf.append('\n')
-            codeBuf.append(line)
-        } else {
-            if (textBuf.isNotEmpty()) textBuf.append('\n')
-            textBuf.append(line)
-        }
-    }
-    if (inCode && codeBuf.isNotEmpty()) {
-        segments.add(MessageSegment.CodeBlock(lang, codeBuf.toString()))
-    } else if (textBuf.isNotEmpty()) {
-        segments.add(MessageSegment.TextBlock(textBuf.toString()))
-    }
-    return segments.ifEmpty { listOf(MessageSegment.TextBlock(raw)) }
-}
-
-@Composable
-private fun buildInlineAnnotated(text: String): AnnotatedString {
-    val codeBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
-    return buildAnnotatedString {
-        var idx = 0
-        while (idx < text.length) {
-            when {
-                text.startsWith("**", idx) -> {
-                    val end = text.indexOf("**", idx + 2)
-                    if (end != -1) {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                            append(text.substring(idx + 2, end))
-                        }
-                        idx = end + 2
-                    } else {
-                        append("**")
-                        idx += 2
-                    }
-                }
-                text[idx] == '`' -> {
-                    val end = text.indexOf('`', idx + 1)
-                    if (end != -1) {
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = FontFamily.Monospace,
-                                background = codeBg
-                            )
-                        ) {
-                            append(text.substring(idx + 1, end))
-                        }
-                        idx = end + 1
-                    } else {
-                        append('`')
-                        idx += 1
-                    }
-                }
-                else -> {
-                    append(text[idx])
-                    idx += 1
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FormattedAssistantMessage(
-    text: String,
-    onCopyCode: (String) -> Unit
-) {
-    val segments = remember(text) { splitCodeBlocks(text) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        segments.forEach { segment ->
-            when (segment) {
-                is MessageSegment.TextBlock -> {
-                    Text(
-                        text = buildInlineAnnotated(segment.text),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                is MessageSegment.CodeBlock -> {
-                    Surface(
-                        color = Color(0xFF0F172A),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = segment.language.ifBlank { "code" },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF94A3B8)
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "Copy code",
-                                    tint = Color(0xFF94A3B8),
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .clickable { onCopyCode(segment.code) }
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = segment.code,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp
-                                ),
-                                color = Color(0xFFE2E8F0),
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun MessageBubble(
     message: MessageEntity,
@@ -693,6 +543,7 @@ private fun MessageBubble(
     onRegenerate: () -> Unit
 ) {
     val isUser = message.role == "user"
+    val bubbleClipboard = LocalClipboardManager.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -738,7 +589,7 @@ private fun MessageBubble(
                     FormattedAssistantMessage(
                         text = displayContent,
                         onCopyCode = { code ->
-                            clipboard.setText(AnnotatedString(code))
+                            bubbleClipboard.setText(AnnotatedString(code))
                         }
                     )
                 }
