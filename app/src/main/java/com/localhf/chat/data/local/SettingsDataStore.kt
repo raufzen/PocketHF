@@ -1,6 +1,7 @@
 package com.localhf.chat.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -19,7 +20,8 @@ data class AppSettings(
     val topP: Float = 0.9f,
     val maxTokens: Int = 768,
     val contextSize: Int = 4096,
-    val threads: Int = 0 // 0 = Auto
+    val threads: Int = 0, // 0 = Auto
+    val autoCheckUpdates: Boolean = true
 ) {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
@@ -38,6 +40,7 @@ class SettingsDataStore(private val context: Context) {
         val MAX_TOKENS = intPreferencesKey("max_tokens")
         val CONTEXT_SIZE = intPreferencesKey("context_size")
         val THREADS = intPreferencesKey("threads")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -49,7 +52,8 @@ class SettingsDataStore(private val context: Context) {
             topP = prefs[Keys.TOP_P] ?: 0.9f,
             maxTokens = prefs[Keys.MAX_TOKENS] ?: 768,
             contextSize = prefs[Keys.CONTEXT_SIZE] ?: 4096,
-            threads = prefs[Keys.THREADS] ?: 0
+            threads = prefs[Keys.THREADS] ?: 0,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
         )
     }
 
@@ -83,5 +87,9 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setThreads(value: Int) {
         context.dataStore.edit { it[Keys.THREADS] = value.coerceIn(0, 8) }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
     }
 }

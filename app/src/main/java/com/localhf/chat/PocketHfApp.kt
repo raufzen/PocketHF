@@ -6,6 +6,7 @@ import com.localhf.chat.data.local.AppDatabase
 import com.localhf.chat.data.local.SettingsDataStore
 import com.localhf.chat.data.remote.HuggingFaceApi
 import com.localhf.chat.data.repository.ChatRepository
+import com.localhf.chat.data.update.AppUpdater
 import com.localhf.llama.LlamaEngine
 
 class PocketHfApp : Application() {
@@ -21,6 +22,8 @@ class PocketHfApp : Application() {
     lateinit var downloadManager: ModelDownloadManager
         private set
     lateinit var chatRepository: ChatRepository
+        private set
+    lateinit var appUpdater: AppUpdater
         private set
 
     override fun onCreate() {
@@ -39,6 +42,10 @@ class PocketHfApp : Application() {
             db = database,
             settingsDataStore = settingsDataStore,
             llamaEngine = llamaEngine
+        )
+        appUpdater = AppUpdater(
+            context = this,
+            okHttpClient = huggingFaceApi.okHttpClient
         )
     }
 }

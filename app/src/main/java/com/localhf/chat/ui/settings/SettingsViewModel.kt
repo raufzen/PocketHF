@@ -80,4 +80,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setThreads(value: Int) = viewModelScope.launch {
         settingsStore.setThreads(value)
     }
+
+    fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch {
+        settingsStore.setAutoCheckUpdates(enabled)
+    }
 }
