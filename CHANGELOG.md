@@ -1,9 +1,7 @@
 # Changelog
 
-## v2.0.0
-- **Full AntiGem Engine + Linux Environment**: Includes the complete AntiGem (`standalone`) architecture with native 10-byte package relocation (`com.pockhf`), `agy_ide_bridge` Go daemon, Termux Linux Rootfs downloader (GitHub / Hugging Face), Ubuntu Chroot, Interactive Terminal, IDE, Browser + MCP, Jarvis, MiniApps, Notes, Files, Run Panel, and Private Space.
-- **Native CLI Agents & Account Logins inside Linux**: Install and sign in directly to **AntiGravity (Google OAuth)**, **Claude Code CLI**, **OpenAI Codex CLI**, and **OpenCode** (with 200+ providers/models, effort/thinking controls, approvals, and subagents) inside the Linux environment.
-- **Dedicated Offline HuggingFace & Direct Gemini Section**: Switch seamlessly via the Drawer, Floating Switcher, or Installer into PocketHF's **100% Offline `llama.cpp` GGUF** engine (Hugging Face Hub search, resumable downloads, local `.gguf` import/rescan) + **Direct Google Gemini API** (Multi-Key failover, Nano Banana Image Gen, Vision, Gemini TTS, and 3-step `Text → Image → Voice` Setup Wizard).
+## v1.0.8
+- Restored pure **PocketHF (`com.localhf.chat`)** codebase and UI cleanly on `v1.0.7` architecture (Chat, Hugging Face GGUF Models, Workspace Terminal & Files, Settings, Theme Gallery, Gemini Wizard, Jarvis Voice Mode, and Offline `llama.cpp`).
 
 ## v1.0.7
 - **Instant Local ↔ Cloud Engine Switcher (No Lock-In)**: Switch freely between **Local Offline GGUF**, **AntiGravity (Gemini)**, **Codex (OpenAI)**, **Claude (Anthropic)**, and **OpenCode / DeepSeek / Ollama** from the Chat top bar or Settings without losing API keys or loaded GGUF models.

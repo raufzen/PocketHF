@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class ModelsViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = PocketHfApp.from(application)
+    private val app = application as PocketHfApp
     private val api = app.huggingFaceApi
     private val downloadManager = app.downloadManager
     private val repository = app.chatRepository

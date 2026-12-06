@@ -1,24 +1,43 @@
 package com.localhf.chat.data.local
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
-import kotlinx.coroutines.Dispatchers
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 
+@Entity(tableName = "conversations")
 data class ConversationEntity(
-    val id: Long = 0,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "messages",
+    foreignKeys = [
+        ForeignKey(
+            entity = ConversationEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["conversationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("conversationId")]
+)
 data class MessageEntity(
-    val id: Long = 0,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val conversationId: Long,
     val role: String, // "user" or "assistant"
     val content: String,
@@ -28,8 +47,9 @@ data class MessageEntity(
     val imagePath: String? = null
 )
 
+@Entity(tableName = "local_models")
 data class LocalModelEntity(
-    val modelId: String,
+    @PrimaryKey val modelId: String,
     val displayName: String,
     val repoId: String,
     val fileName: String,
@@ -39,276 +59,96 @@ data class LocalModelEntity(
     val downloadedAt: Long = System.currentTimeMillis()
 )
 
-class ConversationDao(
-    private val dbHelper: AppDatabase,
-    private val trigger: MutableStateFlow<Int>
-) {
-    fun observeAll(): Flow<List<ConversationEntity>> = trigger.map { getAllSync() }
+@Dao
+interface ConversationDao {
+    @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<ConversationEntity>>
 
-    private fun getAllSync(): List<ConversationEntity> = buildList {
-        dbHelper.readableDatabase.rawQuery(
-            "SELECT id, title, createdAt, updatedAt FROM conversations ORDER BY updatedAt DESC",
-            null
-        ).use { c ->
-            while (c.moveToNext()) {
-                add(
-                    ConversationEntity(
-                        id = c.getLong(0),
-                        title = c.getString(1),
-                        createdAt = c.getLong(2),
-                        updatedAt = c.getLong(3)
-                    )
-                )
-            }
-        }
-    }
+    @Query("SELECT * FROM conversations ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getLatest(): ConversationEntity?
 
-    suspend fun getLatest(): ConversationEntity? = withContext(Dispatchers.IO) {
-        getAllSync().firstOrNull()
-    }
+    @Insert
+    suspend fun insert(conversation: ConversationEntity): Long
 
-    suspend fun insert(conversation: ConversationEntity): Long = withContext(Dispatchers.IO) {
-        val cv = ContentValues().apply {
-            put("title", conversation.title)
-            put("createdAt", conversation.createdAt)
-            put("updatedAt", conversation.updatedAt)
-        }
-        val id = dbHelper.writableDatabase.insert("conversations", null, cv)
-        trigger.value += 1
-        id
-    }
+    @Query("UPDATE conversations SET title = :title, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateTitle(id: Long, title: String, updatedAt: Long = System.currentTimeMillis())
 
-    suspend fun updateTitle(id: Long, title: String, updatedAt: Long = System.currentTimeMillis()) =
-        withContext(Dispatchers.IO) {
-            val cv = ContentValues().apply {
-                put("title", title)
-                put("updatedAt", updatedAt)
-            }
-            dbHelper.writableDatabase.update("conversations", cv, "id = ?", arrayOf(id.toString()))
-            trigger.value += 1
-        }
+    @Query("UPDATE conversations SET updatedAt = :updatedAt WHERE id = :id")
+    suspend fun touch(id: Long, updatedAt: Long = System.currentTimeMillis())
 
-    suspend fun touch(id: Long, updatedAt: Long = System.currentTimeMillis()) =
-        withContext(Dispatchers.IO) {
-            val cv = ContentValues().apply { put("updatedAt", updatedAt) }
-            dbHelper.writableDatabase.update("conversations", cv, "id = ?", arrayOf(id.toString()))
-            trigger.value += 1
-        }
-
-    suspend fun deleteById(id: Long) = withContext(Dispatchers.IO) {
-        dbHelper.writableDatabase.delete("messages", "conversationId = ?", arrayOf(id.toString()))
-        dbHelper.writableDatabase.delete("conversations", "id = ?", arrayOf(id.toString()))
-        trigger.value += 1
-    }
+    @Query("DELETE FROM conversations WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
 
-class MessageDao(
-    private val dbHelper: AppDatabase,
-    private val trigger: MutableStateFlow<Int>
-) {
-    fun observeByConversation(conversationId: Long): Flow<List<MessageEntity>> =
-        trigger.map { getByConversationSync(conversationId) }
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt ASC, id ASC")
+    fun observeByConversation(conversationId: Long): Flow<List<MessageEntity>>
 
-    private fun getByConversationSync(conversationId: Long): List<MessageEntity> = buildList {
-        dbHelper.readableDatabase.rawQuery(
-            "SELECT id, conversationId, role, content, modelName, tokensPerSec, createdAt, imagePath " +
-                "FROM messages WHERE conversationId = ? ORDER BY createdAt ASC, id ASC",
-            arrayOf(conversationId.toString())
-        ).use { c ->
-            while (c.moveToNext()) {
-                add(
-                    MessageEntity(
-                        id = c.getLong(0),
-                        conversationId = c.getLong(1),
-                        role = c.getString(2),
-                        content = c.getString(3),
-                        modelName = if (c.isNull(4)) null else c.getString(4),
-                        tokensPerSec = if (c.isNull(5)) null else c.getFloat(5),
-                        createdAt = c.getLong(6),
-                        imagePath = if (c.isNull(7)) null else c.getString(7)
-                    )
-                )
-            }
-        }
-    }
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt ASC, id ASC")
+    suspend fun getByConversation(conversationId: Long): List<MessageEntity>
 
-    suspend fun getByConversation(conversationId: Long): List<MessageEntity> =
-        withContext(Dispatchers.IO) { getByConversationSync(conversationId) }
+    @Insert
+    suspend fun insert(message: MessageEntity): Long
 
-    suspend fun insert(message: MessageEntity): Long = withContext(Dispatchers.IO) {
-        val cv = ContentValues().apply {
-            put("conversationId", message.conversationId)
-            put("role", message.role)
-            put("content", message.content)
-            if (message.modelName != null) put("modelName", message.modelName) else putNull("modelName")
-            if (message.tokensPerSec != null) put("tokensPerSec", message.tokensPerSec) else putNull("tokensPerSec")
-            put("createdAt", message.createdAt)
-            if (message.imagePath != null) put("imagePath", message.imagePath) else putNull("imagePath")
-        }
-        val id = dbHelper.writableDatabase.insert("messages", null, cv)
-        trigger.value += 1
-        id
-    }
+    @Query("UPDATE messages SET content = :content, tokensPerSec = :tokensPerSec, imagePath = :imagePath WHERE id = :id")
+    suspend fun updateOutput(id: Long, content: String, tokensPerSec: Float? = null, imagePath: String? = null)
 
-    suspend fun updateOutput(
-        id: Long,
-        content: String,
-        tokensPerSec: Float? = null,
-        imagePath: String? = null
-    ) = withContext(Dispatchers.IO) {
-        val cv = ContentValues().apply {
-            put("content", content)
-            if (tokensPerSec != null) put("tokensPerSec", tokensPerSec) else putNull("tokensPerSec")
-            if (imagePath != null) put("imagePath", imagePath) else putNull("imagePath")
-        }
-        dbHelper.writableDatabase.update("messages", cv, "id = ?", arrayOf(id.toString()))
-        trigger.value += 1
-    }
+    @Query("DELETE FROM messages WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
-    suspend fun deleteById(id: Long) = withContext(Dispatchers.IO) {
-        dbHelper.writableDatabase.delete("messages", "id = ?", arrayOf(id.toString()))
-        trigger.value += 1
-    }
-
-    suspend fun deleteAllForConversation(conversationId: Long) = withContext(Dispatchers.IO) {
-        dbHelper.writableDatabase.delete("messages", "conversationId = ?", arrayOf(conversationId.toString()))
-        trigger.value += 1
-    }
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun deleteAllForConversation(conversationId: Long)
 }
 
-class LocalModelDao(
-    private val dbHelper: AppDatabase,
-    private val trigger: MutableStateFlow<Int>
-) {
-    fun observeAll(): Flow<List<LocalModelEntity>> = trigger.map { getAllSync() }
+@Dao
+interface LocalModelDao {
+    @Query("SELECT * FROM local_models ORDER BY downloadedAt DESC")
+    fun observeAll(): Flow<List<LocalModelEntity>>
 
-    private fun getAllSync(): List<LocalModelEntity> = buildList {
-        dbHelper.readableDatabase.rawQuery(
-            "SELECT modelId, displayName, repoId, fileName, localPath, sizeBytes, quantization, downloadedAt " +
-                "FROM local_models ORDER BY downloadedAt DESC",
-            null
-        ).use { c ->
-            while (c.moveToNext()) {
-                add(
-                    LocalModelEntity(
-                        modelId = c.getString(0),
-                        displayName = c.getString(1),
-                        repoId = c.getString(2),
-                        fileName = c.getString(3),
-                        localPath = c.getString(4),
-                        sizeBytes = c.getLong(5),
-                        quantization = c.getString(6),
-                        downloadedAt = c.getLong(7)
-                    )
-                )
-            }
-        }
-    }
+    @Query("SELECT * FROM local_models ORDER BY downloadedAt DESC")
+    suspend fun getAll(): List<LocalModelEntity>
 
-    suspend fun getAll(): List<LocalModelEntity> = withContext(Dispatchers.IO) { getAllSync() }
+    @Query("SELECT * FROM local_models WHERE modelId = :modelId LIMIT 1")
+    suspend fun getById(modelId: String): LocalModelEntity?
 
-    suspend fun getById(modelId: String): LocalModelEntity? = withContext(Dispatchers.IO) {
-        getAllSync().firstOrNull { it.modelId == modelId }
-    }
+    @Query("SELECT * FROM local_models WHERE localPath = :localPath LIMIT 1")
+    suspend fun getByPath(localPath: String): LocalModelEntity?
 
-    suspend fun getByPath(localPath: String): LocalModelEntity? = withContext(Dispatchers.IO) {
-        getAllSync().firstOrNull { it.localPath == localPath }
-    }
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(model: LocalModelEntity)
 
-    suspend fun upsert(model: LocalModelEntity) = withContext(Dispatchers.IO) {
-        val cv = ContentValues().apply {
-            put("modelId", model.modelId)
-            put("displayName", model.displayName)
-            put("repoId", model.repoId)
-            put("fileName", model.fileName)
-            put("localPath", model.localPath)
-            put("sizeBytes", model.sizeBytes)
-            put("quantization", model.quantization)
-            put("downloadedAt", model.downloadedAt)
-        }
-        dbHelper.writableDatabase.insertWithOnConflict("local_models", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        trigger.value += 1
-    }
-
-    suspend fun deleteById(modelId: String) = withContext(Dispatchers.IO) {
-        dbHelper.writableDatabase.delete("local_models", "modelId = ?", arrayOf(modelId))
-        trigger.value += 1
-    }
+    @Query("DELETE FROM local_models WHERE modelId = :modelId")
+    suspend fun deleteById(modelId: String)
 }
 
-class AppDatabase private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "pockethf.db", null, 2) {
-
-    private val trigger = MutableStateFlow(0)
-    private val convDao = ConversationDao(this, trigger)
-    private val msgDao = MessageDao(this, trigger)
-    private val modelDao = LocalModelDao(this, trigger)
-
-    override fun onConfigure(db: SQLiteDatabase) {
-        super.onConfigure(db)
-        db.setForeignKeyConstraintsEnabled(true)
-    }
-
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS conversations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                createdAt INTEGER NOT NULL,
-                updatedAt INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                conversationId INTEGER NOT NULL,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                modelName TEXT,
-                tokensPerSec REAL,
-                createdAt INTEGER NOT NULL,
-                imagePath TEXT,
-                FOREIGN KEY(conversationId) REFERENCES conversations(id) ON DELETE CASCADE
-            )
-            """.trimIndent()
-        )
-        db.execSQL("CREATE INDEX IF NOT EXISTS index_messages_conversationId ON messages(conversationId)")
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS local_models (
-                modelId TEXT PRIMARY KEY,
-                displayName TEXT NOT NULL,
-                repoId TEXT NOT NULL,
-                fileName TEXT NOT NULL,
-                localPath TEXT NOT NULL,
-                sizeBytes INTEGER NOT NULL,
-                quantization TEXT NOT NULL,
-                downloadedAt INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-    }
-
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            runCatching { db.execSQL("ALTER TABLE messages ADD COLUMN imagePath TEXT") }
-        }
-    }
-
-    fun conversationDao(): ConversationDao = convDao
-    fun messageDao(): MessageDao = msgDao
-    fun localModelDao(): LocalModelDao = modelDao
+@Database(
+    entities = [ConversationEntity::class, MessageEntity::class, LocalModelEntity::class],
+    version = 2,
+    exportSchema = false
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun conversationDao(): ConversationDao
+    abstract fun messageDao(): MessageDao
+    abstract fun localModelDao(): LocalModelDao
 
     companion object {
         @Volatile
         private var instance: AppDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN imagePath TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase =
             instance ?: synchronized(this) {
-                instance ?: AppDatabase(context.applicationContext).also { instance = it }
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "pockethf.db"
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }

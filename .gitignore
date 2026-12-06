@@ -15,7 +15,3 @@ llama/.cxx/
 *.aab
 *.keystore
 *.jks
-termux-am/
-output/
-agy_ide_bridge/agy_ide_bridge*
-agy_ide_bridge/pkg/buildinfo/version.json

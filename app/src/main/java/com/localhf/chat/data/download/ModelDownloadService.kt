@@ -11,9 +11,9 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import ai.antigem.MainActivity
-import ai.antigem.R
+import com.localhf.chat.MainActivity
 import com.localhf.chat.PocketHfApp
+import com.localhf.chat.R
 import com.localhf.chat.data.model.DownloadStatus
 import com.localhf.chat.data.model.HfModelUtils
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +63,7 @@ class ModelDownloadService : Service() {
         }
 
         if (monitorJob == null) {
-            val manager = PocketHfApp.from(application).downloadManager
+            val manager = (application as PocketHfApp).downloadManager
             val nm = getSystemService(NotificationManager::class.java)
             monitorJob = scope.launch {
                 manager.downloads.collectLatest { tasks ->
@@ -126,7 +126,7 @@ class ModelDownloadService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_download_notif)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(pendingIntent)
