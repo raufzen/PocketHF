@@ -1,0 +1,87 @@
+package com.localhf.chat.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "pockethf_settings")
+
+data class AppSettings(
+    val hfToken: String = "",
+    val activeModelId: String = "",
+    val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    val temperature: Float = 0.4f,
+    val topP: Float = 0.9f,
+    val maxTokens: Int = 768,
+    val contextSize: Int = 4096,
+    val threads: Int = 0 // 0 = Auto
+) {
+    companion object {
+        const val DEFAULT_SYSTEM_PROMPT =
+            "You are PocketHF, a helpful, concise AI assistant running 100% locally and offline on the user's Android device."
+    }
+}
+
+class SettingsDataStore(private val context: Context) {
+
+    private object Keys {
+        val HF_TOKEN = stringPreferencesKey("hf_token")
+        val ACTIVE_MODEL_ID = stringPreferencesKey("active_model_id")
+        val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
+        val TEMPERATURE = floatPreferencesKey("temperature")
+        val TOP_P = floatPreferencesKey("top_p")
+        val MAX_TOKENS = intPreferencesKey("max_tokens")
+        val CONTEXT_SIZE = intPreferencesKey("context_size")
+        val THREADS = intPreferencesKey("threads")
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        AppSettings(
+            hfToken = prefs[Keys.HF_TOKEN].orEmpty(),
+            activeModelId = prefs[Keys.ACTIVE_MODEL_ID].orEmpty(),
+            systemPrompt = prefs[Keys.SYSTEM_PROMPT] ?: AppSettings.DEFAULT_SYSTEM_PROMPT,
+            temperature = prefs[Keys.TEMPERATURE] ?: 0.4f,
+            topP = prefs[Keys.TOP_P] ?: 0.9f,
+            maxTokens = prefs[Keys.MAX_TOKENS] ?: 768,
+            contextSize = prefs[Keys.CONTEXT_SIZE] ?: 4096,
+            threads = prefs[Keys.THREADS] ?: 0
+        )
+    }
+
+    suspend fun setHfToken(token: String) {
+        context.dataStore.edit { it[Keys.HF_TOKEN] = token.trim() }
+    }
+
+    suspend fun setActiveModelId(modelId: String) {
+        context.dataStore.edit { it[Keys.ACTIVE_MODEL_ID] = modelId }
+    }
+
+    suspend fun setSystemPrompt(prompt: String) {
+        context.dataStore.edit { it[Keys.SYSTEM_PROMPT] = prompt }
+    }
+
+    suspend fun setTemperature(value: Float) {
+        context.dataStore.edit { it[Keys.TEMPERATURE] = value.coerceIn(0f, 1.5f) }
+    }
+
+    suspend fun setTopP(value: Float) {
+        context.dataStore.edit { it[Keys.TOP_P] = value.coerceIn(0.1f, 1.0f) }
+    }
+
+    suspend fun setMaxTokens(value: Int) {
+        context.dataStore.edit { it[Keys.MAX_TOKENS] = value.coerceIn(64, 4096) }
+    }
+
+    suspend fun setContextSize(value: Int) {
+        context.dataStore.edit { it[Keys.CONTEXT_SIZE] = value.coerceIn(512, 8192) }
+    }
+
+    suspend fun setThreads(value: Int) {
+        context.dataStore.edit { it[Keys.THREADS] = value.coerceIn(0, 8) }
+    }
+}

@@ -1,0 +1,561 @@
+package com.localhf.chat.ui.models
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.localhf.chat.data.local.LocalModelEntity
+import com.localhf.chat.data.model.DownloadStatus
+import com.localhf.chat.data.model.DownloadTaskState
+import com.localhf.chat.data.model.HfModelUtils
+import com.localhf.chat.data.model.HfRepoSummary
+import com.localhf.chat.data.model.StarterModel
+import com.localhf.llama.EngineState
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModelsScreen(
+    viewModel: ModelsViewModel,
+    onModelLoadedNavigateToChat: () -> Unit
+) {
+    val localModels by viewModel.localModels.collectAsStateWithLifecycle()
+    val activeModel by viewModel.activeModel.collectAsStateWithLifecycle()
+    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val selectedRepo by viewModel.selectedRepo.collectAsStateWithLifecycle()
+    val repoFiles by viewModel.repoFiles.collectAsStateWithLifecycle()
+    val isLoadingFiles by viewModel.isLoadingFiles.collectAsStateWithLifecycle()
+    val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val localMap = remember(localModels) { localModels.associateBy { it.modelId } }
+    val isEngineBusy = engineState is EngineState.LoadingModel || engineState is EngineState.Generating
+
+    LaunchedEffect(actionMessage) {
+        actionMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearMessage()
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Hugging Face Models", fontWeight = FontWeight.Bold) },
+                actions = {
+                    AssistChip(
+                        onClick = {},
+                        leadingIcon = {
+                            Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text("${HfModelUtils.formatBytes(viewModel.freeStorageBytes)} free")
+                        },
+                        modifier = Modifier.padding(end = 12.dp)
+                    )
+                }
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Active downloads
+            val activeDownloads = downloads.values.filter { it.status != DownloadStatus.COMPLETED }
+            if (activeDownloads.isNotEmpty()) {
+                item {
+                    SectionHeader("Downloads")
+                }
+                items(activeDownloads, key = { it.modelId }) { task ->
+                    DownloadProgressCard(
+                        task = task,
+                        onPause = { viewModel.pauseDownload(task.modelId) },
+                        onResume = { viewModel.resumeDownload(task) },
+                        onCancel = { viewModel.cancelDownload(task.modelId) }
+                    )
+                }
+            }
+
+            // Downloaded models on device
+            if (localModels.isNotEmpty()) {
+                item {
+                    SectionHeader("Downloaded on Device (${localModels.size})")
+                }
+                items(localModels, key = { it.modelId }) { model ->
+                    val isActive = activeModel?.modelId == model.modelId
+                    LocalModelCard(
+                        model = model,
+                        isActive = isActive,
+                        isLoadingThis = (engineState as? EngineState.LoadingModel)?.modelName == model.displayName,
+                        isEngineBusy = isEngineBusy,
+                        onLoad = {
+                            viewModel.loadModel(model)
+                            onModelLoadedNavigateToChat()
+                        },
+                        onUnload = { viewModel.unloadModel() },
+                        onDelete = { viewModel.deleteModel(model) }
+                    )
+                }
+            }
+
+            // Curated starter models
+            item {
+                SectionHeader("Recommended Starter Models (Free & Offline)")
+            }
+            items(viewModel.starterModels, key = { it.id }) { starter ->
+                val downloaded = localMap[starter.id]
+                val downloadTask = downloads[starter.id]
+                StarterModelCard(
+                    model = starter,
+                    isDownloaded = downloaded != null,
+                    isDownloading = downloadTask?.status == DownloadStatus.DOWNLOADING ||
+                        downloadTask?.status == DownloadStatus.QUEUED,
+                    onDownload = { viewModel.downloadStarterModel(starter) },
+                    onLoad = {
+                        downloaded?.let {
+                            viewModel.loadModel(it)
+                            onModelLoadedNavigateToChat()
+                        }
+                    }
+                )
+            }
+
+            // Hugging Face Hub live search
+            item {
+                Spacer(Modifier.height(4.dp))
+                SectionHeader("Search Any GGUF Model on Hugging Face")
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = viewModel::updateSearchQuery,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Search e.g. Qwen, Llama, Gemma, DeepSeek…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { viewModel.searchHuggingFace() }),
+                    trailingIcon = {
+                        IconButton(onClick = { viewModel.searchHuggingFace() }) {
+                            Icon(Icons.Default.Search, contentDescription = "Search Hugging Face")
+                        }
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val quickTags = listOf("Qwen2.5", "Llama-3.2", "Gemma-2", "Phi-3.5", "DeepSeek-R1", "SmolLM2")
+                    items(quickTags) { tag ->
+                        SuggestionChip(
+                            onClick = {
+                                viewModel.updateSearchQuery(tag)
+                                viewModel.searchHuggingFace(tag)
+                            },
+                            label = { Text(tag) }
+                        )
+                    }
+                }
+            }
+
+            if (isSearching) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else if (searchError != null) {
+                item {
+                    Text(
+                        text = searchError.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else if (searchResults.isNotEmpty()) {
+                items(searchResults, key = { it.id }) { repo ->
+                    HfRepoResultCard(
+                        repo = repo,
+                        onClick = { viewModel.openRepoFiles(repo) }
+                    )
+                }
+            }
+        }
+    }
+
+    selectedRepo?.let { repo ->
+        ModalBottomSheet(onDismissRequest = { viewModel.closeRepoFiles() }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = repo.id,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Choose a GGUF quantization (Q4_K_M is usually best for phones)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+
+                if (isLoadingFiles) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else if (repoFiles.isEmpty()) {
+                    Text(
+                        text = "No .gguf files found in this repository.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(repoFiles, key = { it.rfilename }) { file ->
+                            val modelId = HfModelUtils.buildModelId(repo.id, file.rfilename)
+                            val alreadyDownloaded = localMap.containsKey(modelId)
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = file.rfilename.substringAfterLast("/"),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${HfModelUtils.extractQuantization(file.rfilename)} • ${
+                                                file.size?.let { HfModelUtils.formatBytes(it) } ?: "Unknown size"
+                                            }",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    if (alreadyDownloaded) {
+                                        Icon(
+                                            Icons.Default.CheckCircle,
+                                            contentDescription = "Downloaded",
+                                            tint = MaterialTheme.colorScheme.tertiary
+                                        )
+                                    } else {
+                                        FilledTonalButton(
+                                            onClick = { viewModel.downloadRepoFile(repo.id, file) }
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Get")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Bold
+    )
+}
+
+@Composable
+private fun DownloadProgressCard(
+    task: DownloadTaskState,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = task.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Row {
+                    if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
+                        IconButton(onClick = onPause, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Pause, contentDescription = "Pause")
+                        }
+                    } else {
+                        IconButton(onClick = onResume, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Resume")
+                        }
+                    }
+                    IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Cancel")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            if (task.totalBytes > 0L) {
+                LinearProgressIndicator(
+                    progress = { task.progress },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(6.dp))
+
+            val statusLine = when (task.status) {
+                DownloadStatus.FAILED -> task.errorMessage ?: "Download failed"
+                DownloadStatus.PAUSED -> "Paused • ${HfModelUtils.formatBytes(task.downloadedBytes)}"
+                else -> buildString {
+                    append("${(task.progress * 100).toInt()}% • ")
+                    append(HfModelUtils.formatBytes(task.downloadedBytes))
+                    if (task.totalBytes > 0L) append(" / ${HfModelUtils.formatBytes(task.totalBytes)}")
+                    if (task.speedBytesPerSec > 0L) append(" • ${HfModelUtils.formatBytes(task.speedBytesPerSec)}/s")
+                }
+            }
+            Text(
+                text = statusLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (task.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalModelCard(
+    model: LocalModelEntity,
+    isActive: Boolean,
+    isLoadingThis: Boolean,
+    isEngineBusy: Boolean,
+    onLoad: () -> Unit,
+    onUnload: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActive) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = model.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "${model.quantization} • ${HfModelUtils.formatBytes(model.sizeBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isLoadingThis) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            } else if (isActive) {
+                OutlinedButton(onClick = onUnload, enabled = !isEngineBusy) {
+                    Text("Unload")
+                }
+            } else {
+                Button(onClick = onLoad, enabled = !isEngineBusy) {
+                    Text("Load")
+                }
+            }
+            IconButton(onClick = onDelete, enabled = !isLoadingThis) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete model")
+            }
+        }
+    }
+}
+
+@Composable
+private fun StarterModelCard(
+    model: StarterModel,
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    onDownload: () -> Unit,
+    onLoad: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = model.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "${model.badge} • ${model.quantization} • ${HfModelUtils.formatBytes(model.sizeBytes)} • ${model.minRamGb}GB+ RAM",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                when {
+                    isDownloaded -> FilledTonalButton(onClick = onLoad) {
+                        Text("Load")
+                    }
+                    isDownloading -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    else -> Button(onClick = onDownload) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Get")
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = model.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun HfRepoResultCard(
+    repo: HfRepoSummary,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = repo.id,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Downloads: ${repo.downloads} • Likes: ${repo.likes}" +
+                    if (repo.gated) " • Gated (needs HF token)" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

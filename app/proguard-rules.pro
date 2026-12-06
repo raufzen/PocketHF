@@ -1,0 +1,4 @@
+-keep class com.localhf.chat.data.model.** { *; }
+-keepclassmembers class com.localhf.chat.data.model.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
