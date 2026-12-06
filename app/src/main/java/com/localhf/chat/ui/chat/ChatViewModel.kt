@@ -4,9 +4,12 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
+import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.data.local.ConversationEntity
 import com.localhf.chat.data.local.LocalModelEntity
 import com.localhf.chat.data.local.MessageEntity
+import com.localhf.chat.data.remote.GeminiModelInfo
+import com.localhf.chat.data.repository.GeminiAllKeysExhaustedException
 import com.localhf.llama.EngineState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,9 +27,16 @@ import kotlinx.coroutines.launch
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PocketHfApp
     private val repository = app.chatRepository
+    private val voiceManager = app.voiceManager
 
     val engineState: StateFlow<EngineState> = repository.engineState
+    val isCloudGenerating: StateFlow<Boolean> = repository.isCloudGenerating
     val activeModel: StateFlow<LocalModelEntity?> = repository.activeLocalModel
+    val settings: StateFlow<AppSettings> = repository.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+    val geminiModels: StateFlow<List<GeminiModelInfo>> = repository.geminiModels
+    val speakingMessageId: StateFlow<Long?> = voiceManager.speakingMessageId
+
     val conversations: StateFlow<List<ConversationEntity>> = repository.conversations
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val localModels: StateFlow<List<LocalModelEntity>> = repository.localModels
@@ -45,6 +55,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    private val _quotaExhaustedPrompt = MutableStateFlow<String?>(null)
+    val quotaExhaustedPrompt: StateFlow<String?> = _quotaExhaustedPrompt.asStateFlow()
 
     private var generationJob: Job? = null
 
@@ -68,13 +81,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _errorMessage.value = null
     }
 
+    fun dismissQuotaPrompt() {
+        _quotaExhaustedPrompt.value = null
+    }
+
     fun selectConversation(id: Long) {
         if (generationJob?.isActive == true) return
+        voiceManager.stop()
         _currentConversationId.value = id
     }
 
     fun createNewConversation() {
         if (generationJob?.isActive == true) return
+        voiceManager.stop()
         viewModelScope.launch {
             val id = repository.createNewConversation()
             _currentConversationId.value = id
@@ -101,6 +120,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectGeminiModel(modelId: String) {
+        viewModelScope.launch {
+            repository.selectGeminiModel(modelId)
+        }
+    }
+
+    fun refreshGeminiModels() {
+        viewModelScope.launch {
+            try {
+                repository.refreshGeminiModels()
+            } catch (t: Throwable) {
+                _errorMessage.value = t.message ?: "Failed to load Gemini models"
+            }
+        }
+    }
+
+    fun toggleSpeakMessage(messageId: Long, text: String) {
+        voiceManager.speak(messageId, text)
+    }
+
+    fun stopSpeaking() {
+        voiceManager.stop()
+    }
+
     fun sendMessage(overridePrompt: String? = null) {
         val text = (overridePrompt ?: _inputText.value).trim()
         if (text.isEmpty()) return
@@ -116,6 +159,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 repository.sendMessageAndStream(convId, text)
             } catch (_: CancellationException) {
                 // Stopped by user
+            } catch (q: GeminiAllKeysExhaustedException) {
+                _quotaExhaustedPrompt.value = q.message
             } catch (t: Throwable) {
                 _errorMessage.value = t.message ?: "Failed to generate response"
             }
@@ -135,6 +180,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 repository.regenerateLastReply(convId)
             } catch (_: CancellationException) {
                 // Stopped by user
+            } catch (q: GeminiAllKeysExhaustedException) {
+                _quotaExhaustedPrompt.value = q.message
             } catch (t: Throwable) {
                 _errorMessage.value = t.message ?: "Failed to regenerate"
             }

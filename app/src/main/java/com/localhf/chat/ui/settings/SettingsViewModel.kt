@@ -7,7 +7,9 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
+import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
+import com.localhf.chat.data.remote.GeminiModelInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +24,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val settings: StateFlow<AppSettings> = settingsStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+
+    val geminiModels: StateFlow<List<GeminiModelInfo>> = repository.geminiModels
+
+    private val _geminiLoading = MutableStateFlow(false)
+    val geminiLoading: StateFlow<Boolean> = _geminiLoading.asStateFlow()
+
+    private val _geminiFeedback = MutableStateFlow<String?>(null)
+    val geminiFeedback: StateFlow<String?> = _geminiFeedback.asStateFlow()
 
     private val _nativeInfo = MutableStateFlow("Loading engine info…")
     val nativeInfo: StateFlow<String> = _nativeInfo.asStateFlow()
@@ -47,6 +57,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 t.message ?: "Unavailable"
             }
         }
+    }
+
+    fun clearGeminiFeedback() {
+        _geminiFeedback.value = null
     }
 
     fun saveHfToken(token: String) = viewModelScope.launch {
@@ -83,5 +97,61 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch {
         settingsStore.setAutoCheckUpdates(enabled)
+    }
+
+    fun setAutoSpeakReplies(enabled: Boolean) = viewModelScope.launch {
+        settingsStore.setAutoSpeakReplies(enabled)
+    }
+
+    fun saveElevenLabsConfig(apiKey: String, voiceId: String) = viewModelScope.launch {
+        settingsStore.setElevenLabsConfig(apiKey, voiceId)
+    }
+
+    fun addGeminiKeyAndFetchModels(apiKey: String) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            _geminiLoading.value = true
+            try {
+                settingsStore.addGeminiApiKey(trimmed)
+                val models = repository.refreshGeminiModels()
+                settingsStore.setActiveProvider(AiProvider.GEMINI)
+                _geminiFeedback.value = if (models.isNotEmpty()) {
+                    "Loaded ${models.size} Gemini models! Switched active provider to Gemini."
+                } else {
+                    "API key saved, no Gemini models returned."
+                }
+            } catch (t: Throwable) {
+                _geminiFeedback.value = "Key saved, but model fetch failed: ${t.message}"
+            } finally {
+                _geminiLoading.value = false
+            }
+        }
+    }
+
+    fun removeGeminiKey(index: Int) = viewModelScope.launch {
+        settingsStore.removeGeminiApiKey(index)
+    }
+
+    fun selectGeminiKey(index: Int) = viewModelScope.launch {
+        settingsStore.setActiveGeminiKeyIndex(index)
+    }
+
+    fun selectGeminiModel(modelId: String) = viewModelScope.launch {
+        repository.selectGeminiModel(modelId)
+    }
+
+    fun refreshGeminiModels() {
+        viewModelScope.launch {
+            _geminiLoading.value = true
+            try {
+                val models = repository.refreshGeminiModels()
+                _geminiFeedback.value = "Refreshed ${models.size} Gemini models"
+            } catch (t: Throwable) {
+                _geminiFeedback.value = t.message ?: "Failed to load Gemini models"
+            } finally {
+                _geminiLoading.value = false
+            }
+        }
     }
 }

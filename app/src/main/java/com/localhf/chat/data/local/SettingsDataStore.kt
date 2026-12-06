@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "pockethf_settings")
 
+enum class AiProvider {
+    LOCAL,
+    GEMINI
+}
+
 data class AppSettings(
     val hfToken: String = "",
     val activeModelId: String = "",
@@ -21,11 +26,22 @@ data class AppSettings(
     val maxTokens: Int = 768,
     val contextSize: Int = 4096,
     val threads: Int = 0, // 0 = Auto
-    val autoCheckUpdates: Boolean = true
+    val autoCheckUpdates: Boolean = true,
+    val activeProvider: AiProvider = AiProvider.LOCAL,
+    val geminiApiKeys: List<String> = emptyList(),
+    val activeGeminiKeyIndex: Int = 0,
+    val activeGeminiModel: String = "gemini-2.5-flash",
+    val autoSpeakReplies: Boolean = false,
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = DEFAULT_ELEVENLABS_VOICE_ID
 ) {
+    val activeGeminiApiKey: String?
+        get() = geminiApiKeys.getOrNull(activeGeminiKeyIndex) ?: geminiApiKeys.firstOrNull()
+
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are PocketHF, a helpful, concise AI assistant running 100% locally and offline on the user's Android device."
+            "You are PocketHF, a helpful, concise AI assistant running on the user's Android device."
+        const val DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
     }
 }
 
@@ -41,9 +57,22 @@ class SettingsDataStore(private val context: Context) {
         val CONTEXT_SIZE = intPreferencesKey("context_size")
         val THREADS = intPreferencesKey("threads")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
+        val GEMINI_API_KEYS = stringPreferencesKey("gemini_api_keys")
+        val ACTIVE_GEMINI_KEY_INDEX = intPreferencesKey("active_gemini_key_index")
+        val ACTIVE_GEMINI_MODEL = stringPreferencesKey("active_gemini_model")
+        val AUTO_SPEAK_REPLIES = booleanPreferencesKey("auto_speak_replies")
+        val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
+        val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val rawKeys = prefs[Keys.GEMINI_API_KEYS].orEmpty()
+        val parsedKeys = rawKeys.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        val provider = runCatching {
+            AiProvider.valueOf(prefs[Keys.ACTIVE_PROVIDER] ?: AiProvider.LOCAL.name)
+        }.getOrDefault(AiProvider.LOCAL)
+
         AppSettings(
             hfToken = prefs[Keys.HF_TOKEN].orEmpty(),
             activeModelId = prefs[Keys.ACTIVE_MODEL_ID].orEmpty(),
@@ -53,7 +82,17 @@ class SettingsDataStore(private val context: Context) {
             maxTokens = prefs[Keys.MAX_TOKENS] ?: 768,
             contextSize = prefs[Keys.CONTEXT_SIZE] ?: 4096,
             threads = prefs[Keys.THREADS] ?: 0,
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            activeProvider = provider,
+            geminiApiKeys = parsedKeys,
+            activeGeminiKeyIndex = (prefs[Keys.ACTIVE_GEMINI_KEY_INDEX] ?: 0)
+                .coerceIn(0, (parsedKeys.size - 1).coerceAtLeast(0)),
+            activeGeminiModel = prefs[Keys.ACTIVE_GEMINI_MODEL] ?: "gemini-2.5-flash",
+            autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false,
+            elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY].orEmpty(),
+            elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID]
+                ?.ifBlank { AppSettings.DEFAULT_ELEVENLABS_VOICE_ID }
+                ?: AppSettings.DEFAULT_ELEVENLABS_VOICE_ID
         )
     }
 
@@ -91,5 +130,57 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setActiveProvider(provider: AiProvider) {
+        context.dataStore.edit { it[Keys.ACTIVE_PROVIDER] = provider.name }
+    }
+
+    suspend fun addGeminiApiKey(newKey: String) {
+        val trimmed = newKey.trim()
+        if (trimmed.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.GEMINI_API_KEYS].orEmpty()
+                .split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+            if (!current.contains(trimmed)) {
+                current.add(trimmed)
+                prefs[Keys.GEMINI_API_KEYS] = current.joinToString("\n")
+                prefs[Keys.ACTIVE_GEMINI_KEY_INDEX] = current.lastIndex
+            }
+        }
+    }
+
+    suspend fun removeGeminiApiKey(index: Int) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.GEMINI_API_KEYS].orEmpty()
+                .split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+            if (index in current.indices) {
+                current.removeAt(index)
+                prefs[Keys.GEMINI_API_KEYS] = current.joinToString("\n")
+                prefs[Keys.ACTIVE_GEMINI_KEY_INDEX] = 0
+                if (current.isEmpty()) {
+                    prefs[Keys.ACTIVE_PROVIDER] = AiProvider.LOCAL.name
+                }
+            }
+        }
+    }
+
+    suspend fun setActiveGeminiKeyIndex(index: Int) {
+        context.dataStore.edit { it[Keys.ACTIVE_GEMINI_KEY_INDEX] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setActiveGeminiModel(modelName: String) {
+        context.dataStore.edit { it[Keys.ACTIVE_GEMINI_MODEL] = modelName.trim() }
+    }
+
+    suspend fun setAutoSpeakReplies(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_SPEAK_REPLIES] = enabled }
+    }
+
+    suspend fun setElevenLabsConfig(apiKey: String, voiceId: String) {
+        context.dataStore.edit {
+            it[Keys.ELEVENLABS_API_KEY] = apiKey.trim()
+            it[Keys.ELEVENLABS_VOICE_ID] = voiceId.trim().ifEmpty { AppSettings.DEFAULT_ELEVENLABS_VOICE_ID }
+        }
     }
 }

@@ -6,23 +6,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Switch
-import com.localhf.chat.BuildConfig
-import com.localhf.chat.ui.update.UpdateUiState
-import com.localhf.chat.ui.update.UpdateViewModel
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +36,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,13 +47,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.localhf.chat.BuildConfig
 import com.localhf.chat.data.model.HfModelUtils
+import com.localhf.chat.ui.update.UpdateUiState
+import com.localhf.chat.ui.update.UpdateViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -61,6 +71,10 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val nativeInfo by viewModel.nativeInfo.collectAsStateWithLifecycle()
     val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
+    val geminiModels by viewModel.geminiModels.collectAsStateWithLifecycle()
+    val geminiLoading by viewModel.geminiLoading.collectAsStateWithLifecycle()
+    val geminiFeedback by viewModel.geminiFeedback.collectAsStateWithLifecycle()
+
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -68,11 +82,24 @@ fun SettingsScreen(
     var showToken by remember { mutableStateOf(false) }
     var systemPromptInput by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
 
+    var newGeminiKeyInput by remember { mutableStateOf("") }
+    var showGeminiGuide by remember { mutableStateOf(false) }
+
+    var elevenLabsKeyInput by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
+    var elevenLabsVoiceInput by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
+    var showElevenKey by remember { mutableStateOf(false) }
+
     LaunchedEffect(settings.hfToken) {
         if (tokenInput != settings.hfToken) tokenInput = settings.hfToken
     }
     LaunchedEffect(settings.systemPrompt) {
         if (systemPromptInput != settings.systemPrompt) systemPromptInput = settings.systemPrompt
+    }
+    LaunchedEffect(geminiFeedback) {
+        geminiFeedback?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearGeminiFeedback()
+        }
     }
 
     Scaffold(
@@ -80,7 +107,7 @@ fun SettingsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Settings & Engine", fontWeight = FontWeight.Bold) }
+                title = { Text("Settings & Providers", fontWeight = FontWeight.Bold) }
             )
         }
     ) { innerPadding ->
@@ -109,7 +136,8 @@ fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Auto-check on startup", style = MaterialTheme.typography.bodyMedium)
@@ -134,6 +162,224 @@ fun SettingsScreen(
                                 if (updateUiState is UpdateUiState.Checking) "Checking GitHub…"
                                 else "Check for Updates"
                             )
+                        }
+                    }
+                }
+            }
+
+            // Google Gemini (AI Studio) Multi-Key Card
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Google AI Studio (Gemini) API",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(onClick = { showGeminiGuide = !showGeminiGuide }) {
+                                Text(if (showGeminiGuide) "Hide Guide" else "How to get key")
+                                Icon(
+                                    if (showGeminiGuide) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Add free Google AI Studio API key(s) to load Gemini models with the same chat history. Add multiple keys for automatic failover when one hits its rate limit!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (showGeminiGuide) {
+                            Spacer(Modifier.height(8.dp))
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "Steps to get a free Gemini API Key:",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "1. Open https://aistudio.google.com/apikey in Chrome\n" +
+                                            "2. Sign in with Google and tap 'Create API key'\n" +
+                                            "3. Copy the key (starts with AIza...) and paste it below\n" +
+                                            "4. If one key hits its free quota/limit, create/add a 2nd key here—PocketHF automatically switches keys without losing chat history!",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = newGeminiKeyInput,
+                                onValueChange = { newGeminiKeyInput = it },
+                                modifier = Modifier.weight(1f),
+                                label = { Text("Paste Gemini API key (AIza…)") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation()
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    viewModel.addGeminiKeyAndFetchModels(newGeminiKeyInput)
+                                    newGeminiKeyInput = ""
+                                },
+                                enabled = newGeminiKeyInput.isNotBlank() && !geminiLoading
+                            ) {
+                                if (geminiLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.Add, contentDescription = "Add Key")
+                                }
+                            }
+                        }
+
+                        if (settings.geminiApiKeys.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Saved API Keys (${settings.geminiApiKeys.size}):",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            settings.geminiApiKeys.forEachIndexed { idx, key ->
+                                val masked = if (key.length > 10) "${key.take(6)}••••${key.takeLast(4)}" else "••••"
+                                val isActive = idx == settings.activeGeminiKeyIndex
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    FilterChip(
+                                        selected = isActive,
+                                        onClick = { viewModel.selectGeminiKey(idx) },
+                                        leadingIcon = if (isActive) {
+                                            { Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        label = { Text("Key #${idx + 1} ($masked)") }
+                                    )
+                                    IconButton(onClick = { viewModel.removeGeminiKey(idx) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete key")
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Active Gemini Model: ${settings.activeGeminiModel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = { viewModel.refreshGeminiModels() },
+                                    enabled = !geminiLoading
+                                ) {
+                                    Text("Load Models")
+                                }
+                            }
+
+                            if (geminiModels.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                geminiModels.take(6).forEach { model ->
+                                    FilterChip(
+                                        selected = settings.activeGeminiModel == model.id,
+                                        onClick = { viewModel.selectGeminiModel(model.id) },
+                                        label = { Text("${model.displayName} (${model.id})") },
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Voice & Text-to-Speech Card
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Voice & Text-to-Speech (TTS)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Uses Android's built-in offline TTS for free. Optionally add an ElevenLabs API key for ultra-natural cloud voices.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-read AI replies aloud", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Or tap the speaker icon on any message",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = settings.autoSpeakReplies,
+                                onCheckedChange = { viewModel.setAutoSpeakReplies(it) }
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = elevenLabsKeyInput,
+                            onValueChange = { elevenLabsKeyInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("ElevenLabs API Key (Optional)") },
+                            singleLine = true,
+                            visualTransformation = if (showElevenKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showElevenKey = !showElevenKey }) {
+                                    Icon(
+                                        if (showElevenKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = "Toggle visibility"
+                                    )
+                                }
+                            }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = elevenLabsVoiceInput,
+                            onValueChange = { elevenLabsVoiceInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("ElevenLabs Voice ID") },
+                            singleLine = true
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                viewModel.saveElevenLabsConfig(elevenLabsKeyInput, elevenLabsVoiceInput)
+                                scope.launch { snackbarHostState.showSnackbar("Voice settings saved") }
+                            }
+                        ) {
+                            Text("Save Voice Settings")
                         }
                     }
                 }
@@ -242,7 +488,7 @@ fun SettingsScreen(
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Offline Inference Parameters",
+                            text = "Inference Parameters",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -279,7 +525,7 @@ fun SettingsScreen(
                         )
 
                         Text(
-                            text = "Context Window (reload model to apply): ${settings.contextSize}",
+                            text = "Context Window (local model reload): ${settings.contextSize}",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Slider(
@@ -290,7 +536,7 @@ fun SettingsScreen(
 
                         val threadLabel = if (settings.threads == 0) "Auto" else "${settings.threads} threads"
                         Text(
-                            text = "CPU Threads (reload model to apply): $threadLabel",
+                            text = "CPU Threads (local model reload): $threadLabel",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Slider(

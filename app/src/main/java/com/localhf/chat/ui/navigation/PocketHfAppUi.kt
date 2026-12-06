@@ -118,7 +118,8 @@ fun PocketHfAppUi() {
             composable(TabRoute.Chat.route) {
                 ChatScreen(
                     viewModel = chatViewModel,
-                    onNavigateToModels = { navigateToTab(TabRoute.Models.route) }
+                    onNavigateToModels = { navigateToTab(TabRoute.Models.route) },
+                    onNavigateToSettings = { navigateToTab(TabRoute.Settings.route) }
                 )
             }
             composable(TabRoute.Models.route) {

@@ -25,6 +25,12 @@
   - **Live Hub Search**: Search any public (or token-gated) GGUF repository on Hugging Face, inspect quantization variants (`Q4_K_M`, `IQ4_XS`, `Q8_0`, etc.) and exact file sizes, and download directly.
 - **⬇️ Resumable Foreground Downloads**
   - Uses HTTP `Range` requests with `.part` checkpoints, persistent notification progress bars, Pause / Resume / Cancel controls, and free-storage validation.
+- **🎙️ Voice Input & Text-to-Speech (TTS)**
+  - **Voice-to-Text Mic** button right in the chat bar for hands-free prompting.
+  - **Built-in Offline Android TTS** (free, no internet) + **Optional ElevenLabs API** support for natural cloud voices, with a 🔊 Listen toggle on every reply and optional auto-read mode.
+- **✨ Hybrid Google AI Studio (Gemini) Multi-Key Mode**
+  - Plug in one or more free Google AI Studio (`aistudio.google.com/apikey`) keys to load Gemini models (`gemini-2.5-flash`, `gemini-2.0-flash`, etc.) inside the **same chat history**.
+  - **Automatic Key Rotation**: If one key hits its free rate limit, PocketHF automatically rotates to your next saved key (or prompts you with instructions to add another key or switch back to Offline Local AI).
 - **🔄 Built-In GitHub Auto-Updater (`Update Now` / `Update Later`)**
   - Automatically checks GitHub Releases on startup (and manually in Settings).
   - Prompts with release notes and **Update Now** / **Update Later**.
@@ -90,7 +96,7 @@ PocketHF/
 ## 🛠️ Building & CI/CD
 
 ### GitHub Actions (Automated)
-Every push to `main` runs unit tests and builds APKs. Pushing a version tag (e.g., `git tag v1.0.3 && git push origin v1.0.3`) automatically publishes a GitHub Release with attached APKs.
+Every push to `main` runs unit tests, builds signed APKs, and **automatically publishes a GitHub Release** for the new `versionName` (`v1.0.3`, etc.)—no manual tagging required. Pushing a `v*` tag also publishes a Release.
 
 To enable consistent in-place release signing in GitHub Actions, configure these repository secrets:
 - `ANDROID_KEYSTORE_BASE64` — Base64-encoded `.jks` / `.p12` keystore

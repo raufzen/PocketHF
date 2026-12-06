@@ -4,9 +4,11 @@ import android.app.Application
 import com.localhf.chat.data.download.ModelDownloadManager
 import com.localhf.chat.data.local.AppDatabase
 import com.localhf.chat.data.local.SettingsDataStore
+import com.localhf.chat.data.remote.GeminiApi
 import com.localhf.chat.data.remote.HuggingFaceApi
 import com.localhf.chat.data.repository.ChatRepository
 import com.localhf.chat.data.update.AppUpdater
+import com.localhf.chat.data.voice.VoiceManager
 import com.localhf.llama.LlamaEngine
 
 class PocketHfApp : Application() {
@@ -16,6 +18,10 @@ class PocketHfApp : Application() {
     lateinit var settingsDataStore: SettingsDataStore
         private set
     lateinit var huggingFaceApi: HuggingFaceApi
+        private set
+    lateinit var geminiApi: GeminiApi
+        private set
+    lateinit var voiceManager: VoiceManager
         private set
     lateinit var llamaEngine: LlamaEngine
         private set
@@ -31,6 +37,12 @@ class PocketHfApp : Application() {
         database = AppDatabase.getInstance(this)
         settingsDataStore = SettingsDataStore(this)
         huggingFaceApi = HuggingFaceApi()
+        geminiApi = GeminiApi(huggingFaceApi.okHttpClient)
+        voiceManager = VoiceManager(
+            context = this,
+            okHttpClient = huggingFaceApi.okHttpClient,
+            settingsDataStore = settingsDataStore
+        )
         llamaEngine = LlamaEngine.getInstance(this)
         downloadManager = ModelDownloadManager(
             context = this,
@@ -41,7 +53,9 @@ class PocketHfApp : Application() {
         chatRepository = ChatRepository(
             db = database,
             settingsDataStore = settingsDataStore,
-            llamaEngine = llamaEngine
+            llamaEngine = llamaEngine,
+            geminiApi = geminiApi,
+            voiceManager = voiceManager
         )
         appUpdater = AppUpdater(
             context = this,
