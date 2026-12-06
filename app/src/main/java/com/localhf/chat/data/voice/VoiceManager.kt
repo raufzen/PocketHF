@@ -82,12 +82,14 @@ class VoiceManager(
             val prefs = settingsDataStore.settingsFlow.first()
             val geminiKey = prefs.activeGeminiApiKey
 
-            val tryGeminiFirst = forceGeminiTtsModel != null ||
-                prefs.ttsEngine == TtsEngine.GEMINI ||
-                (prefs.ttsEngine == TtsEngine.AUTO && !geminiKey.isNullOrBlank())
+            val modelToUse = forceGeminiTtsModel ?: prefs.geminiTtsModel
+            val tryGeminiFirst = !geminiKey.isNullOrBlank() && modelToUse.isNotBlank() && (
+                forceGeminiTtsModel != null ||
+                    prefs.ttsEngine == TtsEngine.GEMINI ||
+                    prefs.ttsEngine == TtsEngine.AUTO
+                )
 
-            if (tryGeminiFirst && !geminiKey.isNullOrBlank()) {
-                val modelToUse = forceGeminiTtsModel ?: prefs.geminiTtsModel
+            if (tryGeminiFirst) {
                 val keys = prefs.geminiApiKeys
                 val ordered = (0 until keys.size).map { (prefs.activeGeminiKeyIndex + it) % keys.size }
                 for (idx in ordered) {

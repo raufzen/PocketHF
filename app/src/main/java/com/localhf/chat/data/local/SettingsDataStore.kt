@@ -37,10 +37,10 @@ data class AppSettings(
     val activeProvider: AiProvider = AiProvider.LOCAL,
     val geminiApiKeys: List<String> = emptyList(),
     val activeGeminiKeyIndex: Int = 0,
-    val activeGeminiModel: String = "gemini-2.5-flash",
+    val activeGeminiModel: String = "",
     val autoSpeakReplies: Boolean = false,
     val ttsEngine: TtsEngine = TtsEngine.AUTO,
-    val geminiTtsModel: String = DEFAULT_GEMINI_TTS_MODEL,
+    val geminiTtsModel: String = "",
     val geminiTtsVoice: String = DEFAULT_GEMINI_TTS_VOICE,
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = DEFAULT_ELEVENLABS_VOICE_ID
@@ -52,7 +52,6 @@ data class AppSettings(
         const val DEFAULT_SYSTEM_PROMPT =
             "You are PocketHF, a helpful, concise AI assistant running on the user's Android device."
         const val DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
-        const val DEFAULT_GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
         const val DEFAULT_GEMINI_TTS_VOICE = "Kore"
         val GEMINI_VOICES = listOf("Kore", "Puck", "Aoede", "Charon", "Fenrir", "Zephyr")
     }
@@ -106,10 +105,10 @@ class SettingsDataStore(private val context: Context) {
             geminiApiKeys = parsedKeys,
             activeGeminiKeyIndex = (prefs[Keys.ACTIVE_GEMINI_KEY_INDEX] ?: 0)
                 .coerceIn(0, (parsedKeys.size - 1).coerceAtLeast(0)),
-            activeGeminiModel = prefs[Keys.ACTIVE_GEMINI_MODEL] ?: "gemini-2.5-flash",
+            activeGeminiModel = prefs[Keys.ACTIVE_GEMINI_MODEL].orEmpty(),
             autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false,
             ttsEngine = ttsEngine,
-            geminiTtsModel = prefs[Keys.GEMINI_TTS_MODEL] ?: AppSettings.DEFAULT_GEMINI_TTS_MODEL,
+            geminiTtsModel = prefs[Keys.GEMINI_TTS_MODEL].orEmpty(),
             geminiTtsVoice = prefs[Keys.GEMINI_TTS_VOICE] ?: AppSettings.DEFAULT_GEMINI_TTS_VOICE,
             elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY].orEmpty(),
             elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID]
@@ -205,7 +204,7 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setGeminiTtsConfig(model: String, voice: String) {
         context.dataStore.edit {
-            it[Keys.GEMINI_TTS_MODEL] = model.trim().ifEmpty { AppSettings.DEFAULT_GEMINI_TTS_MODEL }
+            it[Keys.GEMINI_TTS_MODEL] = model.trim()
             it[Keys.GEMINI_TTS_VOICE] = voice.trim().ifEmpty { AppSettings.DEFAULT_GEMINI_TTS_VOICE }
         }
     }

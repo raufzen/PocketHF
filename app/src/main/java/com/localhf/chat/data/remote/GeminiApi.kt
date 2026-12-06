@@ -104,13 +104,11 @@ class GeminiApi(private val okHttpClient: OkHttpClient) {
                 capability = cap
             )
         }.sortedWith(compareBy<GeminiModelInfo> {
-            when {
-                it.id == "gemini-2.5-flash" -> 0
-                it.capability == GeminiCapability.TEXT -> 1
-                it.capability == GeminiCapability.THINKING -> 2
-                it.capability == GeminiCapability.IMAGE -> 3
-                it.capability == GeminiCapability.TTS -> 4
-                else -> 5
+            when (it.capability) {
+                GeminiCapability.TEXT -> 0
+                GeminiCapability.THINKING -> 1
+                GeminiCapability.IMAGE -> 2
+                GeminiCapability.TTS -> 3
             }
         }.thenBy { it.id })
     }

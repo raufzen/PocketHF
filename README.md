@@ -78,13 +78,15 @@
 | **Qwen 2.5 1.5B Instruct** | `Q4_K_M` | ~1.04 GB | 4 GB+ | Coding, math & reasoning |
 | **Gemma 2 2B Instruct** | `Q4_K_M` | ~1.59 GB | 6 GB+ | Rich, detailed responses |
 
-### Google AI Studio / Gemini Capabilities (Optional Cloud Mode)
+### Google AI Studio / Gemini Capabilities (Dynamic from Your API Key)
 
-| Category | Example Models | What PocketHF Supports |
+*No hardcoded cloud models — PocketHF dynamically loads whatever models your Google AI Studio API key supports:*
+
+| Category | Capability | What PocketHF Supports |
 | :--- | :--- | :--- |
-| **Text & Thinking** | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview` | SSE token streaming, photo Vision Q&A, shared chat history |
-| **Image (Nano Banana)** | `gemini-2.5-flash-image`, `gemini-3.1-flash-image` | Text-to-image, photo editing, in-chat preview & **Save to Gallery** |
-| **Voice (TTS)** | `gemini-2.5-flash-preview-tts` | Natural AI voice synthesis (`Kore`, `Puck`, `Aoede`, `Charon`, `Fenrir`, `Zephyr`) |
+| **Text & Thinking** | `TEXT` / `THINKING` | SSE token streaming, photo Vision Q&A, shared chat history |
+| **Image Generation** | `IMAGE` | Text-to-image, photo editing, in-chat preview & **Save to Gallery** |
+| **Voice (TTS)** | `TTS` | Cloud voice synthesis using dynamically loaded TTS models (falls back to **Offline Android TTS** when no key is set) |
 
 ---
 

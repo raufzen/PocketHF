@@ -145,7 +145,14 @@ class ChatRepository(
                     settingsDataStore.setActiveGeminiKeyIndex(idx)
                 }
                 if (models.isNotEmpty() && models.none { it.id == prefs.activeGeminiModel }) {
-                    settingsDataStore.setActiveGeminiModel(models.first().id)
+                    val defaultText = models.firstOrNull { it.capability == GeminiCapability.TEXT } ?: models.first()
+                    settingsDataStore.setActiveGeminiModel(defaultText.id)
+                }
+                val ttsModels = models.filter { it.capability == GeminiCapability.TTS }
+                if (ttsModels.isNotEmpty() && ttsModels.none { it.id == prefs.geminiTtsModel }) {
+                    settingsDataStore.setGeminiTtsConfig(ttsModels.first().id, prefs.geminiTtsVoice)
+                } else if (ttsModels.isEmpty() && prefs.geminiTtsModel.isNotBlank()) {
+                    settingsDataStore.setGeminiTtsConfig("", prefs.geminiTtsVoice)
                 }
                 return models
             } catch (q: GeminiQuotaException) {
@@ -175,10 +182,17 @@ class ChatRepository(
         userText: String,
         attachedImageUri: Uri? = null
     ) {
+        val prefsInitial = settingsDataStore.settingsFlow.first()
+        val useGemini = prefsInitial.activeProvider == AiProvider.GEMINI && prefsInitial.geminiApiKeys.isNotEmpty()
+        if (useGemini && prefsInitial.activeGeminiModel.isBlank()) {
+            refreshGeminiModels()
+        }
         val prefs = settingsDataStore.settingsFlow.first()
-        val useGemini = prefs.activeProvider == AiProvider.GEMINI && prefs.geminiApiKeys.isNotEmpty()
 
         val activeDisplayName = if (useGemini) {
+            if (prefs.activeGeminiModel.isBlank()) {
+                throw IllegalStateException("No Gemini model loaded from your API key. Tap Refresh in model selector.")
+            }
             "Gemini (${prefs.activeGeminiModel})"
         } else {
             val local = _activeLocalModel.value

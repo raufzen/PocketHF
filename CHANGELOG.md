@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.5
+- **Zero Hardcoded Cloud Models**: Removed all hardcoded Gemini text, image, and TTS model defaults. All cloud models (including image & TTS models) now load exclusively and dynamically from the user's API key.
+- **Clean Offline TTS Default**: Without a Gemini or ElevenLabs API key, Voice/TTS runs directly on the phone's built-in Offline Android TTS; adding a Gemini API key automatically unlocks any TTS models returned by that key.
+
 ## v1.0.4
 - **Full Gemini Model Catalog**: Displays all 30+ loaded Google AI Studio models with search and category badges (`Text`, `Thinking`, `Image`, `TTS`), fixing the previous 6/8 item cap and UI text wrapping.
 - **Gemini Image Generation (Nano Banana / Nano Banana 2)**: Generate AI images directly in chat using `gemini-2.5-flash-image` and `gemini-3.1-flash-image`, attach photos for Vision/editing, and save images to your gallery.

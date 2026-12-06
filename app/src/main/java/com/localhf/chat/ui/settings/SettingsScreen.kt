@@ -294,7 +294,7 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Active: ${settings.activeGeminiModel}",
+                                    text = "Active: ${settings.activeGeminiModel.ifBlank { "None selected" }}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
@@ -394,7 +394,7 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Supports Google Gemini TTS (gemini-2.5-flash-preview-tts), ElevenLabs, and free Offline Android TTS.",
+                            text = "Uses your phone's built-in Offline Android TTS by default. If you add a Gemini API key with TTS models (or ElevenLabs), cloud voices load automatically from your key.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -432,17 +432,39 @@ fun SettingsScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-                        Text("Gemini TTS Voice:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(AppSettings.GEMINI_VOICES) { voice ->
-                                FilterChip(
-                                    selected = settings.geminiTtsVoice == voice,
-                                    onClick = { viewModel.setGeminiTtsConfig(settings.geminiTtsModel, voice) },
-                                    label = { Text(voice) }
-                                )
+                        val loadedTtsModels = geminiModels.filter { it.capability == GeminiCapability.TTS }
+                        if (loadedTtsModels.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("Gemini TTS Model (from your API key):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(loadedTtsModels) { ttsModel ->
+                                    FilterChip(
+                                        selected = settings.geminiTtsModel == ttsModel.id,
+                                        onClick = { viewModel.setGeminiTtsConfig(ttsModel.id, settings.geminiTtsVoice) },
+                                        label = { Text(ttsModel.displayName) }
+                                    )
+                                }
                             }
+                            Spacer(Modifier.height(8.dp))
+                            Text("Gemini TTS Voice:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(AppSettings.GEMINI_VOICES) { voice ->
+                                    FilterChip(
+                                        selected = settings.geminiTtsVoice == voice,
+                                        onClick = { viewModel.setGeminiTtsConfig(settings.geminiTtsModel, voice) },
+                                        label = { Text(voice) }
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "No Gemini TTS model loaded — currently using your phone's Offline Android TTS (unless ElevenLabs is configured).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         Spacer(Modifier.height(10.dp))

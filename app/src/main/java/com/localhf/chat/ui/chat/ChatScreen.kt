@@ -281,7 +281,7 @@ fun ChatScreen(
                         ) {
                             Text(
                                 text = when {
-                                    usingGemini -> settings.activeGeminiModel
+                                    usingGemini -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
                                     activeModel != null -> activeModel!!.displayName
                                     else -> "PocketHF"
                                 },
@@ -448,7 +448,7 @@ fun ChatScreen(
                                             "Describe an image to generate…"
                                         usingGemini && settings.activeGeminiModel.contains("tts", true) ->
                                             "Type text for Gemini to speak…"
-                                        usingGemini -> "Message ${settings.activeGeminiModel}…"
+                                        usingGemini -> "Message ${settings.activeGeminiModel.ifBlank { "Gemini" }}…"
                                         activeModel != null -> "Ask anything offline…"
                                         else -> "Select a Local or Gemini model first"
                                     },
@@ -732,6 +732,17 @@ private fun ModelPickerSheet(
                             Text("Add Free Google Gemini API Key")
                         }
                     }
+                } else if (geminiModels.isEmpty()) {
+                    item {
+                        OutlinedButton(
+                            onClick = onRefreshGemini,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Load Models from Your API Key")
+                        }
+                    }
                 } else {
                     item {
                         OutlinedTextField(
@@ -767,14 +778,7 @@ private fun ModelPickerSheet(
                         }
                     }
 
-                    val allModels = geminiModels.ifEmpty {
-                        listOf(
-                            GeminiModelInfo("gemini-2.5-flash", "Gemini 2.5 Flash", capability = GeminiCapability.TEXT),
-                            GeminiModelInfo("gemini-2.5-flash-image", "Nano Banana", capability = GeminiCapability.IMAGE),
-                            GeminiModelInfo("gemini-2.5-flash-preview-tts", "Gemini 2.5 Flash TTS", capability = GeminiCapability.TTS)
-                        )
-                    }
-                    val filtered = allModels.filter { m ->
+                    val filtered = geminiModels.filter { m ->
                         val catOk = selectedCategory == null || m.capability == selectedCategory
                         val qOk = filterQuery.isBlank() ||
                             m.displayName.contains(filterQuery, true) ||
@@ -892,7 +896,7 @@ private fun EmptyChatView(
         Text(
             text = when {
                 isLoadingModel -> "Loading model weights into RAM…"
-                usingGemini -> "Connected to $activeGeminiModel. Supports text, Nano Banana image generation, Vision, and Gemini TTS!"
+                usingGemini -> "Connected to ${activeGeminiModel.ifBlank { "Google Gemini" }}. Chat history stays synced with Offline models!"
                 activeModel != null -> "Running ${activeModel.displayName} locally on your phone. Zero internet or API fees required."
                 localModelsCount > 0 -> "You have $localModelsCount offline model(s). Select one or connect Google Gemini."
                 else -> "Download or import a Hugging Face GGUF model to run 100% offline, or plug in a free Google AI Studio (Gemini) API key."
