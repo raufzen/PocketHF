@@ -183,8 +183,6 @@ Java_com_localhf_llama_internal_LlamaEngineImpl_nativeLoadModel(JNIEnv *env, job
     }
 
     llama_model_params model_params = llama_model_default_params();
-    model_params.use_mmap = true;
-    model_params.use_mlock = false;
     model_params.n_gpu_layers = 0; // Keep weights on CPU/NEON mmap to prevent mobile GPU driver OOM crashes
     const auto *model_path = env->GetStringUTFChars(jmodel_path, nullptr);
     LOGi("Loading GGUF model (mmap=true, ngl=0): %s", model_path);
