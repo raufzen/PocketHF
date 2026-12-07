@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.0
+- **iOS 27 Floating Liquid Glass UI/UX**: Added frosted translucent `LiquidGlass` surfaces, specular hairline borders, and a floating glass pill bottom navigation bar with active glow indicator (`Settings → Themes → Liquid Glass UI`).
+- **Optional Sign-Up / Login & Cloud-Ready Live User Dashboard**: First-launch onboarding with **Sign Up / Log In / Continue as Guest**, live active-user heartbeat badge (`Live`), total registered user counter, user directory, and optional **Supabase / Firebase RTDB / Custom REST** sync.
+- **Android Automation Engine + Accessibility Service**: Added `AutomationAccessibilityService` & `AndroidAutomation` plus interactive agent tools (`android_ui_tree`, `android_tap`, `android_type`, `android_swipe`, `android_global_action`, `android_launch_app`), Shizuku/Root Accessibility shortcut, and **Settings → Android Automation**.
+- **GitHub Profile Connect & Workspace HTML Live Preview**: Connect your GitHub profile (`@login`, bio, followers, repos) directly in Workspace → GitHub, and preview `.html` / `.htm` files live inside a sandboxed WebView dialog.
+
 ## v1.0.9
 - **Separate Open / Uncensored GGUF Catalog + Raw Prompt Mode**: Added a dedicated **Open / Uncensored** model section in Hugging Face Models featuring verified abliterated & open-weight GGUFs (`Qwen 2.5 Coder 0.5B Abliterated`, `Josiefied Llama 3.2 1B Abliterated`, `Josiefied Qwen 2.5 1.5B Abliterated`, `Dolphin 3.0 Llama 3.2 3B`) plus a **Raw Prompt Mode** toggle in Inference Settings & Chat to bypass default persona system wrappers.
 - **Opt-In Root (`su`) & Shizuku (`dev.rikka.shizuku`) Support**: Added `DeviceAccess`, `ShizukuShell`, `RootShell`, and `DeviceShellService` with explicit **Settings → Device Access**, Workspace Terminal mode switching (`Sandbox` / `Shizuku` / `Root`), and permission-gated agent `device_shell` execution.

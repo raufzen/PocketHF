@@ -1,5 +1,8 @@
 package com.localhf.chat.ui.navigation
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,15 +12,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
@@ -47,6 +53,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -59,10 +68,16 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.localhf.chat.BuildConfig
+import com.localhf.chat.PocketHfApp
 import com.localhf.chat.data.files.IncomingShare
 import com.localhf.chat.data.model.HfModelUtils
+import com.localhf.chat.ui.auth.AuthOnboardingDialog
+import com.localhf.chat.ui.auth.LiveDashboardDialog
 import com.localhf.chat.ui.theme.BuiltInPocketThemes
+import com.localhf.chat.ui.theme.LiquidGlass
+import com.localhf.chat.ui.theme.LocalPocketColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.localhf.chat.ui.chat.ChatScreen
@@ -102,10 +117,23 @@ fun PocketHfAppUi(
     val pendingShare by IncomingShare.pending.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val app = context.applicationContext as PocketHfApp
+    val dashboardState by app.userDashboardManager.state.collectAsStateWithLifecycle()
+    val pColors = LocalPocketColors.current
     val scope = rememberCoroutineScope()
     var showProfileDialog by remember { mutableStateOf(false) }
     var openJarvisInChat by remember { mutableStateOf(false) }
     var themeQuickExpanded by remember { mutableStateOf(false) }
+    var showLiveDashboard by remember { mutableStateOf(false) }
+    var showAuthDialog by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            app.userDashboardManager.sendHeartbeatAndRefresh()
+            delay(60_000L)
+        }
+    }
 
     LaunchedEffect(launchJarvisRequested) {
         if (launchJarvisRequested) {
@@ -144,14 +172,72 @@ fun PocketHfAppUi(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            NavigationBar {
-                tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentRoute == tab.route,
-                        onClick = { navigateToTab(tab.route) },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
-                    )
+            if (appSettings.liquidGlassUiEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val shape = RoundedCornerShape(30.dp)
+                    Surface(
+                        color = Color.Transparent,
+                        shape = shape,
+                        border = BorderStroke(1.dp, LiquidGlass.rimBrush(pColors)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(12.dp, shape, ambientColor = pColors.primary.copy(alpha = 0.22f))
+                            .clip(shape)
+                            .background(LiquidGlass.surfaceBrush(pColors, elevated = true))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = currentRoute == tab.route
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(if (selected) pColors.primary.copy(alpha = 0.22f) else Color.Transparent)
+                                        .clickable { navigateToTab(tab.route) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            tab.icon,
+                                            contentDescription = tab.label,
+                                            tint = if (selected) pColors.primary else pColors.textSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) pColors.primary else pColors.textSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                NavigationBar {
+                    tabs.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentRoute == tab.route,
+                            onClick = { navigateToTab(tab.route) },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) }
+                        )
+                    }
                 }
             }
         }
@@ -260,7 +346,84 @@ fun PocketHfAppUi(
                     }
                 }
             }
+
+            // Compact Live User Dashboard pill in top-end corner of overlay
+            Surface(
+                shape = CircleShape,
+                color = LiquidGlass.pillContainerColor(pColors),
+                border = BorderStroke(1.dp, LiquidGlass.rimBrush(pColors)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 8.dp)
+                    .clickable { showLiveDashboard = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(pColors.success))
+                    Icon(Icons.Default.Group, null, tint = pColors.primary, modifier = Modifier.size(14.dp))
+                    Text("${dashboardState.activeNowCount} Live", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = pColors.textPrimary)
+                }
+            }
         }
+    }
+
+    if (!dashboardState.onboardingHandled || showAuthDialog) {
+        AuthOnboardingDialog(
+            errorText = authError,
+            onRegister = { name, handle, email, pass ->
+                scope.launch {
+                    app.userDashboardManager.registerUser(name, handle, email, pass)
+                        .onSuccess { user ->
+                            authError = null
+                            showAuthDialog = false
+                            settingsViewModel.saveUserProfile(user.displayName, user.handle, appSettings.userBio, appSettings.userAvatarPath)
+                        }
+                        .onFailure { authError = it.message }
+                }
+            },
+            onLogin = { identifier, pass ->
+                scope.launch {
+                    app.userDashboardManager.loginUser(identifier, pass)
+                        .onSuccess { user ->
+                            authError = null
+                            showAuthDialog = false
+                            settingsViewModel.saveUserProfile(user.displayName, user.handle, appSettings.userBio, appSettings.userAvatarPath)
+                        }
+                        .onFailure { authError = it.message }
+                }
+            },
+            onContinueAsGuest = {
+                scope.launch {
+                    app.userDashboardManager.continueAsGuest()
+                    authError = null
+                    showAuthDialog = false
+                }
+            }
+        )
+    }
+
+    if (showLiveDashboard) {
+        LiveDashboardDialog(
+            state = dashboardState,
+            onRefreshSync = { scope.launch { app.userDashboardManager.sendHeartbeatAndRefresh() } },
+            onSaveCloudConfig = { url, key ->
+                app.userDashboardManager.configureCloudSync(url, key)
+                scope.launch { app.userDashboardManager.sendHeartbeatAndRefresh() }
+            },
+            onOpenAuthSwitch = {
+                showLiveDashboard = false
+                showAuthDialog = true
+            },
+            onSignOut = {
+                app.userDashboardManager.signOut()
+                showLiveDashboard = false
+                showAuthDialog = true
+            },
+            onDismiss = { showLiveDashboard = false }
+        )
     }
 
     pendingShare?.let { item ->

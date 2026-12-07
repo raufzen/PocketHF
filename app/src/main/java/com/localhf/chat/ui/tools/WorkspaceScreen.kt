@@ -97,6 +97,7 @@ import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.device.RootShell
 import com.localhf.chat.data.device.ShizukuShell
 import com.localhf.chat.data.github.GitHubRepoInfo
+import com.localhf.chat.data.github.GitHubUserProfile
 import com.localhf.chat.data.linux.LinuxInstallState
 import com.localhf.chat.data.linux.RootfsMirror
 import com.localhf.chat.data.linux.WorkspaceFileEntry
@@ -132,6 +133,7 @@ fun WorkspaceScreen(
     val vaultUnlocked by workspaceViewModel.vaultUnlocked.collectAsStateWithLifecycle()
     val vaultEntries by workspaceViewModel.vaultEntries.collectAsStateWithLifecycle()
     val inspectedRepo by workspaceViewModel.inspectedRepo.collectAsStateWithLifecycle()
+    val gitHubProfile by workspaceViewModel.gitHubProfile.collectAsStateWithLifecycle()
     val userRepos by workspaceViewModel.userRepos.collectAsStateWithLifecycle()
     val isGitHubBusy by workspaceViewModel.isGitHubBusy.collectAsStateWithLifecycle()
 
@@ -246,13 +248,15 @@ fun WorkspaceScreen(
                 )
                 3 -> GitHubTab(
                     savedToken = settings.gitHubToken,
+                    userProfile = gitHubProfile,
                     inspectedRepo = inspectedRepo,
                     userRepos = userRepos,
                     isBusy = isGitHubBusy,
                     onSaveToken = { workspaceViewModel.saveGitHubToken(it) },
                     onInspectRepo = { workspaceViewModel.inspectGitHubRepo(it) },
                     onCloneRepo = { repo, br -> workspaceViewModel.cloneRepoToWorkspace(repo, br) },
-                    onLoadMyRepos = { workspaceViewModel.loadMyGitHubRepos() }
+                    onLoadMyRepos = { workspaceViewModel.loadMyGitHubRepos() },
+                    onDisconnect = { workspaceViewModel.disconnectGitHubProfile() }
                 )
                 else -> NotesMemoryCommandsTab(
                     settings = settings,
@@ -585,7 +589,10 @@ private fun FilesTab(
         }
     }
 
+    var htmlPreviewTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+
     editingEntry?.let { entry ->
+        val isHtml = entry.name.endsWith(".html", ignoreCase = true) || entry.name.endsWith(".htm", ignoreCase = true)
         AlertDialog(
             onDismissRequest = { editingEntry = null },
             containerColor = c.surface,
@@ -608,14 +615,23 @@ private fun FilesTab(
             },
             dismissButton = {
                 Row {
+                    if (isHtml) {
+                        TextButton(onClick = { htmlPreviewTarget = entry.name to editorText }) {
+                            Text("Preview")
+                        }
+                    }
                     TextButton(onClick = {
                         onAttachToChat(entry.name, entry.path)
                         editingEntry = null
-                    }) { Text("Attach to Chat") }
+                    }) { Text("Attach") }
                     TextButton(onClick = { editingEntry = null }) { Text("Close") }
                 }
             }
         )
+    }
+
+    htmlPreviewTarget?.let { (name, html) ->
+        HtmlPreviewDialog(title = name, htmlContent = html, onDismiss = { htmlPreviewTarget = null })
     }
 
     if (showNewFileDialog) {
@@ -1117,13 +1133,15 @@ private fun PrivateSpaceTab(
 @Composable
 private fun GitHubTab(
     savedToken: String,
+    userProfile: GitHubUserProfile?,
     inspectedRepo: GitHubRepoInfo?,
     userRepos: List<GitHubRepoInfo>,
     isBusy: Boolean,
     onSaveToken: (String) -> Unit,
     onInspectRepo: (String) -> Unit,
     onCloneRepo: (String, String?) -> Unit,
-    onLoadMyRepos: () -> Unit
+    onLoadMyRepos: () -> Unit,
+    onDisconnect: () -> Unit
 ) {
     val c = LocalPocketColors.current
     var repoInput by remember { mutableStateOf("") }
@@ -1199,10 +1217,43 @@ private fun GitHubTab(
 
         item {
             Spacer(Modifier.height(4.dp))
+            userProfile?.let { prof ->
+                Surface(
+                    color = c.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, c.accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${prof.name ?: prof.login} (@${prof.login})",
+                                fontWeight = FontWeight.Bold,
+                                color = c.textPrimary
+                            )
+                            TextButton(onClick = onDisconnect) { Text("Disconnect", color = c.danger) }
+                        }
+                        prof.bio?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        }
+                        Text(
+                            text = "${prof.publicRepos} repos • ${prof.followers} followers • ${prof.following} following",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.accent
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             OutlinedTextField(
                 value = tokenInput,
                 onValueChange = { tokenInput = it },
-                label = { Text("GitHub Personal Access Token (Optional)") },
+                label = { Text("GitHub Personal Access Token (Profile & Private Repos)") },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -1210,7 +1261,9 @@ private fun GitHubTab(
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onSaveToken(tokenInput) }) { Text("Save Token") }
-                OutlinedButton(onClick = onLoadMyRepos, enabled = savedToken.isNotBlank() && !isBusy) { Text("Load My Repos") }
+                Button(onClick = onLoadMyRepos, enabled = savedToken.isNotBlank() && !isBusy) {
+                    Text(if (userProfile == null) "Connect Profile & Repos" else "Refresh Profile")
+                }
             }
         }
 

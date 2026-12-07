@@ -86,6 +86,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.BuildConfig
+import com.localhf.chat.data.automation.AndroidAutomation
 import com.localhf.chat.data.debug.CheckSeverity
 import com.localhf.chat.data.debug.TroubleshootReport
 import com.localhf.chat.data.device.DeviceAccessMode
@@ -117,6 +118,7 @@ private enum class SettingsPage(val title: String) {
     VOICE("Voice & Hands-Free TTS"),
     INFERENCE("Inference & System Prompt"),
     DEVICE_ACCESS("Device Access (Root & Shizuku)"),
+    ANDROID_AUTOMATION("Android Automation"),
     UPDATES("Updates & Changelog"),
     DIAGNOSTICS("Troubleshoot & Device")
 }
@@ -300,6 +302,14 @@ fun SettingsScreen(
                                         viewModel.refreshShizukuStatus()
                                         currentPage = SettingsPage.DEVICE_ACCESS
                                     }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.AutoAwesome,
+                                    tint = pColors.info,
+                                    title = "Android Automation",
+                                    value = if (AndroidAutomation.isServiceRunning()) "Active" else "Off",
+                                    valueColor = if (AndroidAutomation.isServiceRunning()) pColors.success else null,
+                                    onClick = { currentPage = SettingsPage.ANDROID_AUTOMATION }
                                 )
                             ),
                             listOf(
@@ -368,6 +378,21 @@ fun SettingsScreen(
                                 Switch(
                                     checked = settings.themeQuickPanelEnabled,
                                     onCheckedChange = viewModel::setThemeQuickPanelEnabled
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("iOS 27 Liquid Glass Navigation", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Floating frosted glass bottom bar & translucent cards", style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
+                                }
+                                Switch(
+                                    checked = settings.liquidGlassUiEnabled,
+                                    onCheckedChange = viewModel::setLiquidGlassUiEnabled
                                 )
                             }
                         }
@@ -530,6 +555,16 @@ fun SettingsScreen(
                 )
             }
 
+            SettingsPage.ANDROID_AUTOMATION -> {
+                AndroidAutomationSubPage(
+                    modifier = modifier,
+                    settings = settings,
+                    onOpenAccessibility = viewModel::openAndroidAccessibilitySettings,
+                    onEnableViaShell = viewModel::enableAutomationViaShell,
+                    onToggleAgentAutomation = viewModel::setAgentAndroidAutomationEnabled
+                )
+            }
+
             SettingsPage.UPDATES -> {
                 Column(
                     modifier = modifier
@@ -580,6 +615,7 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChangelogItem("v1.1.0", "iOS 27 Floating Liquid Glass bottom pill & cards, Optional Sign-Up/Login + Live User Dashboard (active/registered telemetry + Supabase/Firebase REST sync), Android Automation Accessibility Service + Agent UI tools, GitHub Profile Connect, and Workspace HTML Live Preview.")
                             ChangelogItem("v1.0.9", "Open-Weight / Uncensored GGUF Hub section + Raw Prompt Mode, opt-in Shizuku & Root (su) Device Access + Workspace shell switcher, PIN-locked AES-256-GCM Private Space vault, GitHub Repo Inspector & Cloner, Crash Handler (:crash process), Troubleshoot Diagnostics, Web Fetch tool, Incoming Share Intent receiver, Conversation Fork/Edit/Export (.md/.json), Live Token Context HUD, Find-in-Chat, Step Group Pills, and Floating Theme Quick Panel.")
                             ChangelogItem("v1.0.8", "Restored PocketHF classic offline GGUF experience with multi-provider engines and Linux workspace.")
                             ChangelogItem("v1.0.7", "Instant Local <-> Cloud engine switcher, step-by-step Gemini Wizard (Text -> Image -> Voice), Multi-Agent Harnesses (Codex, Claude, DeepSeek/OpenCode + Tool Approvals), Built-in Linux Terminal & Workspace Files (GitHub/HF rootfs download), Jarvis Mode + Quick Settings Tile, User Profile & Global Context, Prompt Enhance, Notes, Agent Memory, and Custom Slash Commands.")
@@ -1510,6 +1546,72 @@ private fun DeviceAccessSubPage(
                 )
                 Button(onClick = onTestRoot, enabled = rootStatus.check != RootShell.CheckState.CHECKING) {
                     Text(if (rootStatus.check == RootShell.CheckState.CHECKING) "Testing su…" else "Test Root Access (su)")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AndroidAutomationSubPage(
+    modifier: Modifier,
+    settings: AppSettings,
+    onOpenAccessibility: () -> Unit,
+    onEnableViaShell: () -> Unit,
+    onToggleAgentAutomation: (Boolean) -> Unit
+) {
+    val pColors = LocalPocketColors.current
+    val context = LocalContext.current
+    val running = AndroidAutomation.isServiceRunning()
+    val enabledInSys = AndroidAutomation.isServiceEnabledInSettings(context)
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("PocketHF Android Automation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    when {
+                        running -> "Accessibility service is ACTIVE and ready."
+                        enabledInSys -> "Enabled in Settings, waiting for system bind (re-toggle if needed)."
+                        else -> "Disabled. Grant Accessibility Service permission to let PocketHF inspect UI & automate actions when approved."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (running) pColors.success else pColors.textSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onOpenAccessibility) {
+                        Text("Open Accessibility Settings")
+                    }
+                    if (!running && settings.deviceAccessMode != "SANDBOX") {
+                        OutlinedButton(onClick = onEnableViaShell) {
+                            Text("Enable via ${DeviceAccessMode.fromKey(settings.deviceAccessMode).label}")
+                        }
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Allow AI Agents to control Android UI", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Enables `android_ui_tree`, `android_tap`, `android_type`, `android_swipe`, `android_global_action`, and `android_launch_app`. Every call still asks your confirmation.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = pColors.textMuted
+                        )
+                    }
+                    Switch(checked = settings.agentAndroidAutomationEnabled, onCheckedChange = onToggleAgentAutomation)
                 }
             }
         }

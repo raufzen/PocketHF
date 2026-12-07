@@ -117,6 +117,8 @@ data class AppSettings(
     val agentWebFetchEnabled: Boolean = true,
     val gitHubToken: String = "",
     val themeQuickPanelEnabled: Boolean = false,
+    val agentAndroidAutomationEnabled: Boolean = false,
+    val liquidGlassUiEnabled: Boolean = true,
     val promptTemplates: List<PromptTemplate> = DEFAULT_TEMPLATES
 ) {
     val activeGeminiApiKey: String?
@@ -210,6 +212,8 @@ class SettingsDataStore(private val context: Context) {
         val AGENT_WEB_FETCH = booleanPreferencesKey("agent_web_fetch")
         val GITHUB_TOKEN = stringPreferencesKey("github_token")
         val THEME_QUICK_PANEL = booleanPreferencesKey("theme_quick_panel")
+        val AGENT_ANDROID_AUTOMATION = booleanPreferencesKey("agent_android_automation")
+        val LIQUID_GLASS_UI = booleanPreferencesKey("liquid_glass_ui")
         val PROMPT_TEMPLATES_JSON = stringPreferencesKey("prompt_templates_json")
     }
 
@@ -310,6 +314,8 @@ class SettingsDataStore(private val context: Context) {
             agentWebFetchEnabled = prefs[Keys.AGENT_WEB_FETCH] ?: true,
             gitHubToken = prefs[Keys.GITHUB_TOKEN].orEmpty(),
             themeQuickPanelEnabled = prefs[Keys.THEME_QUICK_PANEL] ?: false,
+            agentAndroidAutomationEnabled = prefs[Keys.AGENT_ANDROID_AUTOMATION] ?: false,
+            liquidGlassUiEnabled = prefs[Keys.LIQUID_GLASS_UI] ?: true,
             promptTemplates = templates
         )
     }
@@ -591,6 +597,14 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setThemeQuickPanelEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.THEME_QUICK_PANEL] = enabled }
+    }
+
+    suspend fun setAgentAndroidAutomationEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AGENT_ANDROID_AUTOMATION] = enabled }
+    }
+
+    suspend fun setLiquidGlassUiEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LIQUID_GLASS_UI] = enabled }
     }
 
     suspend fun upsertPromptTemplate(template: PromptTemplate) {

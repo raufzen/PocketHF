@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">PocketHF</string>
+    <string name="accessibility_service_description">Allows PocketHF AI agents to inspect on-screen UI elements and perform opted-in taps, typing, and gestures when approved by the user.</string>
 </resources>

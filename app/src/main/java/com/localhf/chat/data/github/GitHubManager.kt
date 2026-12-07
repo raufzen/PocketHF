@@ -13,6 +13,21 @@ import java.io.IOException
 import java.util.zip.ZipInputStream
 
 @Serializable
+data class GitHubUserProfile(
+    val login: String = "",
+    val id: Long = 0L,
+    val name: String? = null,
+    val bio: String? = null,
+    val company: String? = null,
+    val location: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("html_url") val htmlUrl: String = "",
+    @SerialName("public_repos") val publicRepos: Int = 0,
+    val followers: Int = 0,
+    val following: Int = 0
+)
+
+@Serializable
 data class GitHubRepoInfo(
     @SerialName("full_name") val fullName: String = "",
     val name: String = "",
@@ -61,6 +76,21 @@ class GitHubManager(
             }
             val body = resp.body?.string().orEmpty()
             json.decodeFromString<GitHubRepoInfo>(body)
+        }
+    }
+
+    suspend fun fetchUserProfile(token: String): GitHubUserProfile = withContext(Dispatchers.IO) {
+        require(token.isNotBlank()) { "Enter a GitHub Personal Access Token." }
+        val req = Request.Builder()
+            .url("https://api.github.com/user")
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .build()
+        okHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("GitHub API ${resp.code}: check your Personal Access Token.")
+            }
+            json.decodeFromString<GitHubUserProfile>(resp.body?.string().orEmpty())
         }
     }
 

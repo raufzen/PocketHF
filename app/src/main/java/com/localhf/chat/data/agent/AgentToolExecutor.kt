@@ -1,6 +1,10 @@
 package com.localhf.chat.data.agent
 
+import android.content.Context
+import com.localhf.chat.data.automation.AndroidAutomation
 import com.localhf.chat.data.device.DeviceAccess
+import android.content.Context
+import com.localhf.chat.data.automation.AndroidAutomation
 import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.linux.LinuxEnvironmentManager
 import com.localhf.chat.data.local.AgentMemoryItem
@@ -33,7 +37,8 @@ data class PendingToolApproval(
 class AgentToolExecutor(
     private val linuxManager: LinuxEnvironmentManager,
     private val settingsDataStore: SettingsDataStore,
-    private val okHttpClient: OkHttpClient = OkHttpClient()
+    private val okHttpClient: OkHttpClient = OkHttpClient(),
+    private val appContext: Context? = null
 ) {
     private val _pendingApproval = MutableStateFlow<PendingToolApproval?>(null)
     val pendingApproval: StateFlow<PendingToolApproval?> = _pendingApproval.asStateFlow()
@@ -55,6 +60,12 @@ class AgentToolExecutor(
         |[[TOOL:run_shell|{"command":"ls -la"}]]
         |[[TOOL:fetch_url|{"url":"https://example.com"}]]
         |[[TOOL:device_shell|{"command":"getprop ro.product.model"}]]
+        |[[TOOL:android_ui_tree|{}]]
+        |[[TOOL:android_tap|{"elementId":"e4"}]]
+        |[[TOOL:android_type|{"elementId":"e2","text":"hello"}]]
+        |[[TOOL:android_swipe|{"startX":500,"startY":1400,"endX":500,"endY":500}]]
+        |[[TOOL:android_global_action|{"action":"back"}]]
+        |[[TOOL:android_launch_app|{"packageName":"com.android.settings"}]]
         |[[TOOL:save_memory|{"title":"User preference","content":"Prefers concise Kotlin"}]]
         |[[TOOL:save_note|{"title":"Todo","content":"Review PR"}]]
         |Only call a tool when genuinely helpful (`device_shell` requires user-enabled Shizuku/Root in Settings). Never fabricate tool results.
@@ -112,7 +123,7 @@ class AgentToolExecutor(
     suspend fun executeTool(call: ParsedToolCall, autoApproveSafe: Boolean): String {
         val args = runCatching { JSONObject(call.argsJson) }.getOrElse { JSONObject() }
         val isSafeRead = call.name in setOf("list_files", "read_file", "save_memory", "save_note")
-        val alwaysRequireConfirm = call.name == "device_shell"
+        val alwaysRequireConfirm = call.name == "device_shell" || call.name.startsWith("android_")
         val needsPrompt = when {
             alwaysRequireConfirm -> true
             allowAllThisSession -> false
@@ -124,6 +135,12 @@ class AgentToolExecutor(
             val summary = when (call.name) {
                 "run_shell" -> "Run shell: ${args.optString("command")}"
                 "device_shell" -> "Run privileged device shell: ${args.optString("command")}"
+                "android_ui_tree" -> "Inspect current Android screen UI tree"
+                "android_tap" -> "Tap Android UI (${args.optString("elementId").ifBlank { "${args.optDouble("x")},${args.optDouble("y")}" }})"
+                "android_type" -> "Type text into Android UI"
+                "android_swipe" -> "Swipe Android screen"
+                "android_global_action" -> "Android navigation: ${args.optString("action")}"
+                "android_launch_app" -> "Launch Android app: ${args.optString("packageName")}"
                 "fetch_url" -> "Fetch webpage: ${args.optString("url")}"
                 "write_file" -> "Write file: ${args.optString("path")}"
                 else -> "Run ${call.name}"
@@ -216,6 +233,37 @@ class AgentToolExecutor(
                         UserNoteItem(id = UUID.randomUUID().toString(), title = title, content = content)
                     )
                     "Saved note: $title"
+                }
+                "android_ui_tree", "android_tap", "android_type", "android_swipe", "android_global_action", "android_launch_app" -> {
+                    val prefs = settingsDataStore.settingsFlow.first()
+                    if (!prefs.agentAndroidAutomationEnabled) {
+                        "Android Automation is disabled. Ask user to enable Settings → Android Automation → Allow AI Agents."
+                    } else {
+                        when (call.name) {
+                            "android_ui_tree" -> AndroidAutomation.dumpUiTree()
+                            "android_tap" -> AndroidAutomation.tapElementOrCoords(
+                                elementId = args.optString("elementId").takeIf { it.isNotBlank() },
+                                x = if (args.has("x")) args.optDouble("x").toFloat() else null,
+                                y = if (args.has("y")) args.optDouble("y").toFloat() else null
+                            )
+                            "android_type" -> AndroidAutomation.typeText(
+                                elementId = args.optString("elementId").takeIf { it.isNotBlank() },
+                                text = args.optString("text")
+                            )
+                            "android_swipe" -> AndroidAutomation.swipe(
+                                startX = args.optDouble("startX", 500.0).toFloat(),
+                                startY = args.optDouble("startY", 1300.0).toFloat(),
+                                endX = args.optDouble("endX", 500.0).toFloat(),
+                                endY = args.optDouble("endY", 500.0).toFloat()
+                            )
+                            "android_global_action" -> AndroidAutomation.performGlobal(args.optString("action"))
+                            "android_launch_app" -> {
+                                val ctx = appContext ?: return "App context unavailable"
+                                AndroidAutomation.launchApp(ctx, args.optString("packageName"))
+                            }
+                            else -> "Unsupported automation tool"
+                        }
+                    }
                 }
                 else -> "Unknown tool: ${call.name}"
             }

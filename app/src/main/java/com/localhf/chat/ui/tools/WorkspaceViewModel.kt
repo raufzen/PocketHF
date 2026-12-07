@@ -10,6 +10,7 @@ import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.device.RootShell
 import com.localhf.chat.data.device.ShizukuShell
 import com.localhf.chat.data.github.GitHubRepoInfo
+import com.localhf.chat.data.github.GitHubUserProfile
 import com.localhf.chat.data.linux.LinuxInstallState
 import com.localhf.chat.data.linux.RootfsMirror
 import com.localhf.chat.data.linux.WorkspaceFileEntry
@@ -50,6 +51,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _inspectedRepo = MutableStateFlow<GitHubRepoInfo?>(null)
     val inspectedRepo: StateFlow<GitHubRepoInfo?> = _inspectedRepo.asStateFlow()
+
+    private val _gitHubProfile = MutableStateFlow<GitHubUserProfile?>(null)
+    val gitHubProfile: StateFlow<GitHubUserProfile?> = _gitHubProfile.asStateFlow()
 
     private val _userRepos = MutableStateFlow<List<GitHubRepoInfo>>(emptyList())
     val userRepos: StateFlow<List<GitHubRepoInfo>> = _userRepos.asStateFlow()
@@ -270,13 +274,22 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         runCatching {
             val token = settingsStore.settingsFlow.first().gitHubToken
             require(token.isNotBlank()) { "Add a GitHub Personal Access Token first." }
+            _gitHubProfile.value = gitHubManager.fetchUserProfile(token)
             gitHubManager.fetchUserRepos(token)
         }.onSuccess { repos ->
             _userRepos.value = repos
+            _feedback.value = "Connected GitHub profile @${_gitHubProfile.value?.login.orEmpty()}"
         }.onFailure { err ->
-            _feedback.value = err.message ?: "Could not load repos"
+            _feedback.value = err.message ?: "Could not load GitHub profile/repos"
         }
         _isGitHubBusy.value = false
+    }
+
+    fun disconnectGitHubProfile() = viewModelScope.launch {
+        settingsStore.setGitHubToken("")
+        _gitHubProfile.value = null
+        _userRepos.value = emptyList()
+        _feedback.value = "GitHub profile disconnected"
     }
 
     fun cloneRepoToWorkspace(input: String, branch: String? = null) = viewModelScope.launch {

@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
 import com.localhf.chat.crash.CrashHandler
+import com.localhf.chat.data.automation.AndroidAutomation
 import com.localhf.chat.data.debug.TroubleshootManager
 import com.localhf.chat.data.debug.TroubleshootReport
 import com.localhf.chat.data.device.DeviceAccessMode
@@ -151,6 +152,19 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setRawPromptMode(enabled: Boolean) = viewModelScope.launch { settingsStore.setRawPromptMode(enabled) }
     fun setAgentWebFetchEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAgentWebFetchEnabled(enabled) }
     fun setThemeQuickPanelEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setThemeQuickPanelEnabled(enabled) }
+    fun setAgentAndroidAutomationEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAgentAndroidAutomationEnabled(enabled) }
+    fun setLiquidGlassUiEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setLiquidGlassUiEnabled(enabled) }
+
+    fun openAndroidAccessibilitySettings() {
+        AndroidAutomation.openAccessibilitySettings(app)
+    }
+
+    fun enableAutomationViaShell() = viewModelScope.launch {
+        val mode = DeviceAccessMode.fromKey(settingsStore.settingsFlow.first().deviceAccessMode)
+        AndroidAutomation.enableViaPrivilegedShell(app, mode)
+            .onSuccess { _geminiFeedback.value = "Android Automation Accessibility enabled!" }
+            .onFailure { _geminiFeedback.value = it.message ?: "Could not enable Accessibility via shell" }
+    }
     fun setDeviceAccessMode(mode: DeviceAccessMode) = viewModelScope.launch {
         settingsStore.setDeviceAccessMode(mode.key)
         _geminiFeedback.value = "Device Access mode: ${mode.label}"
