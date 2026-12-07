@@ -128,6 +128,7 @@ data class AppSettings(
 
     fun isProviderConfigured(provider: AiProvider): Boolean = when (provider) {
         AiProvider.LOCAL -> true
+        AiProvider.ANTIGRAVITY -> true
         AiProvider.GEMINI -> geminiApiKeys.isNotEmpty()
         AiProvider.CODEX -> codexApiKey.isNotBlank() && codexBaseUrl.isNotBlank()
         AiProvider.CLAUDE -> claudeApiKey.isNotBlank() && claudeBaseUrl.isNotBlank()

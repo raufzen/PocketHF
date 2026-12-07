@@ -583,6 +583,7 @@ class ChatRepository(
         val sb = StringBuilder()
         runCatching {
             when (prefs.activeProvider) {
+                AiProvider.ANTIGRAVITY -> antiGemBridgeManager.sendAntiGravityPrompt(-1L, reqPrompt) { sb.append(it) }
                 AiProvider.GEMINI -> if (prefs.geminiApiKeys.isNotEmpty() && prefs.activeGeminiModel.isNotBlank()) {
                     streamGeminiWithKeyRotation(prefs, sys, emptyList(), reqPrompt, null, null) { sb.append(it) }
                 }
