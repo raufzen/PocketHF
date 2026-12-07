@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.3.1
+- **Fixed `error=13, Permission denied` on Linux Rootfs Binaries**: Set `targetSdk = 28` (matching AntiGem & Termux so Android's SELinux W^X restriction no longer blocks `execve()` on `/data/user/0/com.localhf.chat/files/linux/rootfs/usr/bin/bash`, `curl`, `node`, `codex`, `opencode`, `claude`, `gh`), and added automatic `chmod +x` + `SYMLINKS.txt` restoration on startup.
+
 ## v1.3.0
 - **Real Rootfs-Native CLI Installers & OAuth Device-Code Logins**: Fixed `CliBridgeManager` to always execute inside PocketHF's installed Linux rootfs (never `/system/bin/sh` even when `Root (su)` is active), auto-installing `codex` (`chatgpt.com/codex/install.sh`), `opencode` (`opencode.ai/install`), `claude` (`claude.ai/install.sh`), and `gh` (`pkg install -y gh`), with a clickable **Copy Code & Open Browser** OAuth dialog.
 - **Custom App Logo Switcher**: Choose from **Classic PocketHF**, **Liquid Glass**, **Hacker Terminal**, or **Crimson Core** app launcher icons in **Settings → Themes & Appearance**.

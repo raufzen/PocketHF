@@ -3,6 +3,7 @@ package com.localhf.chat.data.linux
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.system.Os
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -110,12 +111,47 @@ class LinuxEnvironmentManager(
 
     fun refreshInstallState() {
         if (isRootfsInstalled()) {
+            ensureRootfsExecutableAndSymlinks()
             val count = (File(rootfsDir, "usr/bin").listFiles()?.size ?: 0) +
                 (File(rootfsDir, "bin").listFiles()?.size ?: 0)
             val mb = dirSizeBytes(rootfsDir) / (1024 * 1024)
             _installState.value = LinuxInstallState.Installed(count, "${mb} MB")
         } else if (_installState.value is LinuxInstallState.Installed) {
             _installState.value = LinuxInstallState.Idle
+        }
+    }
+
+    private fun ensureRootfsExecutableAndSymlinks() {
+        listOf(
+            File(rootfsDir, "usr/bin"),
+            File(rootfsDir, "usr/bin/applets"),
+            File(rootfsDir, "usr/libexec"),
+            File(rootfsDir, "bin"),
+            File(homeDir, ".local/bin"),
+            File(homeDir, ".opencode/bin")
+        ).forEach { dir ->
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && !f.canExecute()) f.setExecutable(true, false)
+            }
+        }
+        listOf(File(rootfsDir, "SYMLINKS.txt"), File(rootfsDir, "usr/SYMLINKS.txt")).forEach { symFile ->
+            if (symFile.isFile) {
+                val baseDir = symFile.parentFile ?: rootfsDir
+                runCatching {
+                    symFile.readLines().forEach { line ->
+                        val parts = line.split("←")
+                        if (parts.size == 2) {
+                            val target = parts[0].trim()
+                            val linkRel = parts[1].trim().removePrefix("./")
+                            val linkFile = File(baseDir, linkRel)
+                            if (!linkFile.exists()) {
+                                linkFile.parentFile?.mkdirs()
+                                runCatching { Os.symlink(target, linkFile.absolutePath) }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
