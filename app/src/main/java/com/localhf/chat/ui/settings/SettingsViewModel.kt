@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
 import com.localhf.chat.crash.CrashHandler
 import com.localhf.chat.data.automation.AndroidAutomation
+import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.debug.TroubleshootManager
 import com.localhf.chat.data.debug.TroubleshootReport
 import com.localhf.chat.data.device.DeviceAccessMode
@@ -164,6 +165,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         AndroidAutomation.enableViaPrivilegedShell(app, mode)
             .onSuccess { _geminiFeedback.value = "Android Automation Accessibility enabled!" }
             .onFailure { _geminiFeedback.value = it.message ?: "Could not enable Accessibility via shell" }
+    }
+
+    val cliLog: StateFlow<String> = app.cliBridgeManager.cliLog
+    val isCliBusy: StateFlow<Boolean> = app.cliBridgeManager.isBusy
+
+    fun runCliLoginAction(tool: CliToolKind, args: String) = viewModelScope.launch {
+        val mode = DeviceAccessMode.fromKey(settingsStore.settingsFlow.first().deviceAccessMode)
+        app.cliBridgeManager.runCliTool(tool, args, mode)
+        _geminiFeedback.value = "Executed `${tool.binaryName} $args`"
     }
     fun setDeviceAccessMode(mode: DeviceAccessMode) = viewModelScope.launch {
         settingsStore.setDeviceAccessMode(mode.key)

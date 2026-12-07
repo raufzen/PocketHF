@@ -52,6 +52,10 @@ data class RepoDownloadResult(
 class GitHubManager(
     private val okHttpClient: OkHttpClient
 ) {
+    companion object {
+        const val CREATE_TOKEN_URL =
+            "https://github.com/settings/tokens/new?scopes=repo,read:user,gist&description=PocketHF"
+    }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun normalizeRepoSlug(rawInput: String): String {

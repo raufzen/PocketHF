@@ -44,8 +44,41 @@ class ModelsViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedCatalogSection = MutableStateFlow(CatalogSection.STARTER)
     val selectedCatalogSection: StateFlow<CatalogSection> = _selectedCatalogSection.asStateFlow()
 
+    private val _topUncensoredRepos = MutableStateFlow<List<HfRepoSummary>>(emptyList())
+    val topUncensoredRepos: StateFlow<List<HfRepoSummary>> = _topUncensoredRepos.asStateFlow()
+
+    private val _isLoadingTopUncensored = MutableStateFlow(false)
+    val isLoadingTopUncensored: StateFlow<Boolean> = _isLoadingTopUncensored.asStateFlow()
+
+    val rawPromptMode = settingsDataStore.settingsFlow
+
     fun selectCatalogSection(section: CatalogSection) {
         _selectedCatalogSection.value = section
+        if (section == CatalogSection.OPEN_UNCENSORED && _topUncensoredRepos.value.isEmpty()) {
+            refreshTopUncensoredModels()
+        }
+    }
+
+    fun refreshTopUncensoredModels() {
+        if (_isLoadingTopUncensored.value) return
+        viewModelScope.launch {
+            _isLoadingTopUncensored.value = true
+            runCatching {
+                val token = settingsDataStore.settingsFlow.first().hfToken
+                api.fetchTopUncensoredGgufModels(limit = 10, token = token)
+            }.onSuccess { list ->
+                _topUncensoredRepos.value = list
+            }.onFailure { err ->
+                _actionMessage.value = "Offline or HF unavailable (${err.message ?: "error"}); showing curated list."
+            }
+            _isLoadingTopUncensored.value = false
+        }
+    }
+
+    fun toggleRawPromptMode(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setRawPromptMode(enabled)
+        }
     }
 
     private val _searchQuery = MutableStateFlow("")

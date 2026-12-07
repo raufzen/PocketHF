@@ -94,6 +94,9 @@ fun ModelsScreen(
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
     val catalogSection by viewModel.selectedCatalogSection.collectAsStateWithLifecycle()
+    val topUncensoredRepos by viewModel.topUncensoredRepos.collectAsStateWithLifecycle()
+    val isLoadingTopUncensored by viewModel.isLoadingTopUncensored.collectAsStateWithLifecycle()
+    val appSettings by viewModel.rawPromptMode.collectAsStateWithLifecycle(initialValue = com.localhf.chat.data.local.AppSettings())
 
     val pColors = LocalPocketColors.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -259,18 +262,87 @@ fun ModelsScreen(
             if (catalogSection == ModelsViewModel.CatalogSection.OPEN_UNCENSORED || catalogSection == ModelsViewModel.CatalogSection.ALL) {
                 item {
                     Spacer(Modifier.height(4.dp))
-                    SectionHeader("Open-Weight / Uncensored GGUFs (Developer & Research)")
-                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionHeader("Top 10 Open / Uncensored GGUFs (Live HF)")
+                        OutlinedButton(
+                            onClick = { viewModel.refreshTopUncensoredModels() },
+                            enabled = !isLoadingTopUncensored
+                        ) {
+                            Text(if (isLoadingTopUncensored) "Syncing…" else "Refresh Top 10")
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "Separate section for abliterated & open-weight GGUFs without baked-in refusal wrappers. Pair with Inference Settings → Raw Prompt Mode for zero system-prompt interference.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Live-ranked #1–#10 open-weight & abliterated GGUFs synced from Hugging Face Hub, plus quick-download mobile builds below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Raw Prompt Mode (Zero System Wrapper)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                androidx.compose.material3.Switch(
+                                    checked = appSettings.rawPromptMode,
+                                    onCheckedChange = { viewModel.toggleRawPromptMode(it) }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (isLoadingTopUncensored && topUncensoredRepos.isEmpty()) {
+                    item {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                if (topUncensoredRepos.isNotEmpty()) {
+                    items(topUncensoredRepos.withIndex().toList(), key = { "top10_${it.value.id}" }) { (idx, repo) ->
+                        Card(
+                            onClick = { viewModel.openRepoFiles(repo) },
+                            colors = CardDefaults.cardColors(containerColor = pColors.card),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "#${idx + 1}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = pColors.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(repo.id, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("↓ ${repo.downloads} • ♥ ${repo.likes}", style = MaterialTheme.typography.labelSmall, color = pColors.textSecondary)
+                                }
+                                FilledTonalButton(onClick = { viewModel.openRepoFiles(repo) }) {
+                                    Text("Files")
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Spacer(Modifier.height(4.dp))
+                        SectionHeader("Curated Mobile-Ready Open GGUFs")
                     }
                 }
                 items(viewModel.openUncensoredModels, key = { "open_${it.id}" }) { openModel ->

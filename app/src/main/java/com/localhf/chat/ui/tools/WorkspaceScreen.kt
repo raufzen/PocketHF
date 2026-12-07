@@ -3,6 +3,7 @@ package com.localhf.chat.ui.tools
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,6 +98,7 @@ import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.device.RootShell
 import com.localhf.chat.data.device.ShizukuShell
+import com.localhf.chat.data.github.GitHubManager
 import com.localhf.chat.data.github.GitHubRepoInfo
 import com.localhf.chat.data.github.GitHubUserProfile
 import com.localhf.chat.data.linux.LinuxInstallState
@@ -1279,6 +1281,17 @@ private fun GitHubTab(
                 Button(onClick = onLoadMyRepos, enabled = savedToken.isNotBlank() && !isBusy) {
                     Text(if (userProfile == null) "Connect Profile & Repos" else "Refresh Profile")
                 }
+            }
+            val ctx = LocalContext.current
+            TextButton(onClick = {
+                runCatching {
+                    ctx.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(GitHubManager.CREATE_TOKEN_URL))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }) {
+                Text("1-Tap Generate Token on GitHub →")
             }
         }
 

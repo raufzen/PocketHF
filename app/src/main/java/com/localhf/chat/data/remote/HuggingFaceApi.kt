@@ -96,4 +96,31 @@ class HuggingFaceApi(
 
     fun parseRepoDetailsJson(rawJson: String): HfRepoDetails =
         json.decodeFromString(rawJson)
+
+    /**
+     * Fetches a live Top-N ranked list of open-weight / abliterated / uncensored GGUF repositories
+     * directly from Hugging Face Hub, merged across key tags and sorted by total downloads.
+     */
+    suspend fun fetchTopUncensoredGgufModels(
+        limit: Int = 10,
+        token: String? = null
+    ): List<HfRepoSummary> = withContext(Dispatchers.IO) {
+        val queries = listOf("abliterated", "dolphin", "uncensored")
+        val merged = linkedMapOf<String, HfRepoSummary>()
+        for (q in queries) {
+            runCatching {
+                searchGgufModels(query = q, limit = 12, token = token)
+            }.getOrNull()?.forEach { repo ->
+                if (!repo.isPrivate && !repo.gated) {
+                    val prev = merged[repo.id]
+                    if (prev == null || repo.downloads > prev.downloads) {
+                        merged[repo.id] = repo
+                    }
+                }
+            }
+        }
+        merged.values
+            .sortedByDescending { it.downloads }
+            .take(limit.coerceIn(1, 20))
+    }
 }

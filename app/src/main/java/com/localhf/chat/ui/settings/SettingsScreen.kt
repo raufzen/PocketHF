@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.BuildConfig
 import com.localhf.chat.data.automation.AndroidAutomation
+import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.debug.CheckSeverity
 import com.localhf.chat.data.debug.TroubleshootReport
 import com.localhf.chat.data.device.DeviceAccessMode
@@ -145,6 +146,8 @@ fun SettingsScreen(
     val troubleshootReport by viewModel.troubleshootReport.collectAsStateWithLifecycle()
     val isDiagnosticsRunning by viewModel.isDiagnosticsRunning.collectAsStateWithLifecycle()
     val lastCrashLog by viewModel.lastCrashLog.collectAsStateWithLifecycle()
+    val cliLog by viewModel.cliLog.collectAsStateWithLifecycle()
+    val isCliBusy by viewModel.isCliBusy.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
 
@@ -407,11 +410,13 @@ fun SettingsScreen(
                     codexModels = codexModels,
                     claudeModels = claudeModels,
                     openCodeModels = openCodeModels,
-                    loading = geminiLoading,
+                    loading = geminiLoading || isCliBusy,
+                    cliLog = cliLog,
                     onSwitchProvider = viewModel::switchProvider,
                     onToggleAgentMode = viewModel::setAgentModeEnabled,
                     onToggleAutoSafeTools = viewModel::setAutoApproveSafeTools,
                     onToggleAgentWebFetch = viewModel::setAgentWebFetchEnabled,
+                    onRunCliLogin = viewModel::runCliLoginAction,
                     onSaveCodex = viewModel::saveCodexAndFetchModels,
                     onSaveClaude = viewModel::saveClaudeAndFetchModels,
                     onSaveOpenCode = viewModel::saveOpenCodeAndFetchModels
@@ -615,6 +620,7 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChangelogItem("v1.2.0", "Live Top 1-10 Ranked Open/Uncensored GGUFs synced directly from Hugging Face Hub + 1-tap Raw Mode, AntiGravity (agy) / Codex / OpenCode / Claude CLI Account Login buttons in AI Engines & Workspace, and 1-tap GitHub Token generation & profile connect.")
                             ChangelogItem("v1.1.1", "Fixed 1.5GB-2.5GB+ large GGUF model auto-back/LMK crash during loading (Q8_0 KV cache, swa_full=false, pre-flight RAM guard & context fallback), added Continue with Google sign-in, and added AntiGravity (agy) & OpenCode CLI runners in Workspace.")
                             ChangelogItem("v1.1.0", "iOS 27 Floating Liquid Glass bottom pill & cards, Optional Sign-Up/Login + Live User Dashboard (active/registered telemetry + Supabase/Firebase REST sync), Android Automation Accessibility Service + Agent UI tools, GitHub Profile Connect, and Workspace HTML Live Preview.")
                             ChangelogItem("v1.0.9", "Open-Weight / Uncensored GGUF Hub section + Raw Prompt Mode, opt-in Shizuku & Root (su) Device Access + Workspace shell switcher, PIN-locked AES-256-GCM Private Space vault, GitHub Repo Inspector & Cloner, Crash Handler (:crash process), Troubleshoot Diagnostics, Web Fetch tool, Incoming Share Intent receiver, Conversation Fork/Edit/Export (.md/.json), Live Token Context HUD, Find-in-Chat, Step Group Pills, and Floating Theme Quick Panel.")
@@ -788,10 +794,12 @@ private fun ProvidersAndHarnessesSubPage(
     claudeModels: List<RemoteModelOption>,
     openCodeModels: List<RemoteModelOption>,
     loading: Boolean,
+    cliLog: String,
     onSwitchProvider: (AiProvider) -> Unit,
     onToggleAgentMode: (Boolean) -> Unit,
     onToggleAutoSafeTools: (Boolean) -> Unit,
     onToggleAgentWebFetch: (Boolean) -> Unit,
+    onRunCliLogin: (CliToolKind, String) -> Unit,
     onSaveCodex: (String, String, String) -> Unit,
     onSaveClaude: (String, String, String) -> Unit,
     onSaveOpenCode: (String, String, String) -> Unit
@@ -864,6 +872,41 @@ private fun ProvidersAndHarnessesSubPage(
                         Text("Lets agent fetch web pages cleanly with confirmation", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
                     }
                     Switch(checked = settings.agentWebFetchEnabled, onCheckedChange = onToggleAgentWebFetch)
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("CLI Account Logins (AntiGem Harnesses)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Authenticate AntiGravity (agy), Codex (ChatGPT Device Code), OpenCode, and Claude CLI directly inside your Workspace/Device shell.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = pColors.textSecondary
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { onRunCliLogin(CliToolKind.AGY, "login") }, enabled = !loading) {
+                        Text("AntiGravity Login")
+                    }
+                    OutlinedButton(onClick = { onRunCliLogin(CliToolKind.CODEX, "login --device-auth") }, enabled = !loading) {
+                        Text("Codex Login")
+                    }
+                    OutlinedButton(onClick = { onRunCliLogin(CliToolKind.OPENCODE, "auth login") }, enabled = !loading) {
+                        Text("OpenCode Login")
+                    }
+                    OutlinedButton(onClick = { onRunCliLogin(CliToolKind.CLAUDE, "auth login") }, enabled = !loading) {
+                        Text("Claude Login")
+                    }
+                }
+                if (cliLog.isNotBlank()) {
+                    SelectionContainer {
+                        Text(
+                            text = cliLog.takeLast(600),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pColors.textSecondary
+                        )
+                    }
                 }
             }
         }

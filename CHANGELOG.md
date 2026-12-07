@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.0
+- **Live Top 1–10 Ranked Open / Uncensored GGUFs**: Tapping **Open / Uncensored** in Models now fetches the live **#1–#10** ranked abliterated, Dolphin, and uncensored GGUF repositories directly from Hugging Face Hub with download counts, likes, and a 1-tap **Raw Prompt Mode** toggle.
+- **AntiGravity (`agy`), Codex, OpenCode & Claude Account Logins**: Added dedicated CLI Account Login actions (`agy login`, `codex login --device-auth`, `opencode auth login`, `claude auth login`) in **Settings → AI Engines & Harnesses** alongside Workspace **CLI / Agy**.
+- **1-Tap GitHub Token & Profile Connect**: Added a 1-tap **Generate Token on GitHub** link with pre-filled scopes alongside full GitHub profile & repository cloning.
+
 ## v1.1.1
 - **Fixed Large GGUF Model (1.5GB–2.5GB+) Load Crash / Auto-Back**: Fixed Android Low Memory Killer (LMK) & SWA KV-cache OOM crashes during model loading (`llama_jni.cpp` now enforces `use_mmap=true`, `n_gpu_layers=0`, `Q8_0` KV cache, `BATCH_SIZE=256`, `swa_full=false`, and automatic context fallback; `LlamaEngineImpl` performs pre-flight `ActivityManager.MemoryInfo` RAM checks and adaptive context sizing).
 - **Google Account Sign-In**: Added **Continue with Google** account picker directly in the Sign-Up / Login dialog for safe on-device & cloud-synced profile linking.
