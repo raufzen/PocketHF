@@ -314,6 +314,7 @@ class LinuxEnvironmentManager(
 
         try {
             val envPath = buildList {
+                add(File(homeDir, ".opencode/bin").apply { mkdirs() }.absolutePath)
                 add(File(homeDir, ".local/bin").apply { mkdirs() }.absolutePath)
                 add(File(homeDir, ".npm-global/bin").apply { mkdirs() }.absolutePath)
                 listOf(

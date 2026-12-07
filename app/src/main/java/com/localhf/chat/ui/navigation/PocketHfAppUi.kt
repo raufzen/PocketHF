@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -79,6 +82,7 @@ import com.localhf.chat.ui.auth.AuthOnboardingDialog
 import com.localhf.chat.ui.auth.LiveDashboardDialog
 import com.localhf.chat.ui.theme.BuiltInPocketThemes
 import com.localhf.chat.ui.theme.LiquidGlass
+import com.localhf.chat.ui.theme.LiquidGlassCard
 import com.localhf.chat.ui.theme.LocalPocketColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -519,129 +523,154 @@ private fun InAppUpdateDialog(
     onOpenInstallSettings: () -> Unit,
     onRetryInstall: () -> Unit
 ) {
+    val pColors = LocalPocketColors.current
     when (state) {
         is UpdateUiState.Available -> {
             val update = state.update
-            AlertDialog(
-                onDismissRequest = onUpdateLater,
-                icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
-                title = {
-                    Text("Update Available (${update.versionTag})", fontWeight = FontWeight.Bold)
-                },
-                text = {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        Text(
-                            text = "Current: v${BuildConfig.VERSION_NAME} → New: ${update.versionTag}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        if (update.apkSizeBytes > 0L) {
+            Dialog(onDismissRequest = onUpdateLater) {
+                LiquidGlassCard(shape = RoundedCornerShape(28.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(pColors.primary.copy(alpha = 0.20f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, null, tint = pColors.primary)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("PocketHF Update Ready", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "v${BuildConfig.VERSION_NAME} → ${update.versionTag}" +
+                                        if (update.apkSizeBytes > 0L) " • ${HfModelUtils.formatBytes(update.apkSizeBytes)}" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = pColors.primary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = pColors.surface.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, pColors.border.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                        ) {
                             Text(
-                                text = "Download size: ${HfModelUtils.formatBytes(update.apkSizeBytes)}",
+                                text = update.releaseNotes.ifBlank { "Performance, UI & model stability improvements." },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = pColors.textPrimary,
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(12.dp)
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = update.releaseNotes,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(onClick = { onUpdateNow(update) }) {
-                        Text("Update Now")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onUpdateLater) {
-                        Text("Update Later")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onUpdateLater,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Later") }
+                            Button(
+                                onClick = { onUpdateNow(update) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Update Now") }
+                        }
                     }
                 }
-            )
+            }
         }
 
         is UpdateUiState.Downloading -> {
             val pct = if (state.totalBytes > 0L) {
                 ((state.downloadedBytes.toFloat() / state.totalBytes.toFloat()) * 100f).toInt().coerceIn(0, 100)
             } else 0
-            AlertDialog(
-                onDismissRequest = {},
-                icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
-                title = { Text("Downloading ${state.update.versionTag}…", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+            Dialog(onDismissRequest = {}) {
+                LiquidGlassCard(shape = RoundedCornerShape(26.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Downloading ${state.update.versionTag}…", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         if (state.totalBytes > 0L) {
-                            LinearProgressIndicator(
-                                progress = { pct / 100f },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
                             Text(
                                 text = "$pct% • ${HfModelUtils.formatBytes(state.downloadedBytes)} / ${HfModelUtils.formatBytes(state.totalBytes)}",
-                                style = MaterialTheme.typography.bodySmall
+                                style = MaterialTheme.typography.bodySmall,
+                                color = pColors.textSecondary
                             )
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = HfModelUtils.formatBytes(state.downloadedBytes),
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            Text(HfModelUtils.formatBytes(state.downloadedBytes), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = onUpdateLater) { Text("Cancel") }
                         }
                     }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = onUpdateLater) {
-                        Text("Cancel")
-                    }
                 }
-            )
+            }
         }
 
         is UpdateUiState.NeedsInstallPermission -> {
-            AlertDialog(
-                onDismissRequest = onUpdateLater,
-                icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
-                title = { Text("Allow App Updates", fontWeight = FontWeight.Bold) },
-                text = {
-                    Text(
-                        "Update APK downloaded! Please enable 'Allow from this source' for PocketHF so Android can update the app in-place without uninstalling your models or chats."
-                    )
-                },
-                confirmButton = {
-                    Button(onClick = onOpenInstallSettings) {
-                        Text("Open Settings")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onRetryInstall) {
-                        Text("Install Now")
+            Dialog(onDismissRequest = onUpdateLater) {
+                LiquidGlassCard(shape = RoundedCornerShape(26.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Allow App Updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "APK downloaded! Enable 'Allow from this source' for PocketHF so Android can update in-place without losing models or chats.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = pColors.textSecondary
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onRetryInstall, modifier = Modifier.weight(1f)) { Text("Install Now") }
+                            Button(onClick = onOpenInstallSettings, modifier = Modifier.weight(1f)) { Text("Open Settings") }
+                        }
                     }
                 }
-            )
+            }
         }
 
         is UpdateUiState.Error -> {
-            AlertDialog(
-                onDismissRequest = onUpdateLater,
-                title = { Text("Update Failed", fontWeight = FontWeight.Bold) },
-                text = { Text(state.message) },
-                confirmButton = {
-                    state.update?.let { upd ->
-                        Button(onClick = { onUpdateNow(upd) }) {
-                            Text("Retry")
+            Dialog(onDismissRequest = onUpdateLater) {
+                LiquidGlassCard(shape = RoundedCornerShape(26.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Update Failed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = pColors.danger)
+                        Text(state.message, style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onUpdateLater, modifier = Modifier.weight(1f)) { Text("Later") }
+                            state.update?.let { upd ->
+                                Button(onClick = { onUpdateNow(upd) }, modifier = Modifier.weight(1f)) { Text("Retry") }
+                            }
                         }
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = onUpdateLater) {
-                        Text("Update Later")
-                    }
                 }
-            )
+            }
         }
 
         else -> Unit

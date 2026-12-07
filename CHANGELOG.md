@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.0
+- **Real Rootfs-Native CLI Installers & OAuth Device-Code Logins**: Fixed `CliBridgeManager` to always execute inside PocketHF's installed Linux rootfs (never `/system/bin/sh` even when `Root (su)` is active), auto-installing `codex` (`chatgpt.com/codex/install.sh`), `opencode` (`opencode.ai/install`), `claude` (`claude.ai/install.sh`), and `gh` (`pkg install -y gh`), with a clickable **Copy Code & Open Browser** OAuth dialog.
+- **Custom App Logo Switcher**: Choose from **Classic PocketHF**, **Liquid Glass**, **Hacker Terminal**, or **Crimson Core** app launcher icons in **Settings → Themes & Appearance**.
+- **Redesigned Liquid Glass Update Screen**: Replaced the basic update popup with a sleek Liquid Glass update dialog featuring version transition badges, formatted release notes, and smooth download progress.
+
 ## v1.2.1
 - **Fixed Linux Rootfs Shell Execution & CLI Auto-Install**: `LinuxEnvironmentManager` now uses the installed rootfs `bash`/`sh`, exports `LD_LIBRARY_PATH`, `SSL_CERT_FILE`, `NPM_CONFIG_PREFIX`, and `~/.local/bin` / `~/.npm-global/bin` / `usr/bin/applets`, and `CliBridgeManager` auto-installs missing `agy`, `codex`, `opencode`, and `claude` binaries inside your installed rootfs before login.
 - **Fixed Overlapping `● 1 Live` Pill**: Moved **Live User Dashboard & Auth** cleanly into **Settings** so nothing overlaps text fields in Codex/Settings or Workspace Terminal.

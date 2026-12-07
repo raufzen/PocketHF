@@ -1,6 +1,11 @@
 package com.localhf.chat.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -101,6 +106,7 @@ import com.localhf.chat.data.remote.GeminiCapability
 import com.localhf.chat.data.remote.RemoteModelOption
 import com.localhf.chat.ui.profile.ProfileAvatar
 import com.localhf.chat.ui.profile.ProfileDetailDialog
+import com.localhf.chat.ui.theme.AppLauncherIcon
 import com.localhf.chat.ui.theme.BuiltInPocketThemes
 import com.localhf.chat.ui.theme.LocalPocketColors
 import com.localhf.chat.ui.update.UpdateUiState
@@ -149,6 +155,8 @@ fun SettingsScreen(
     val lastCrashLog by viewModel.lastCrashLog.collectAsStateWithLifecycle()
     val cliLog by viewModel.cliLog.collectAsStateWithLifecycle()
     val isCliBusy by viewModel.isCliBusy.collectAsStateWithLifecycle()
+    val pendingCliAuth by viewModel.pendingCliAuthPrompt.collectAsStateWithLifecycle()
+    val activeAppIcon by viewModel.activeAppIcon.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
 
@@ -409,6 +417,26 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("App Launcher Logo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Customize the PocketHF icon shown on your Android home screen.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = pColors.textSecondary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(AppLauncherIcon.entries) { iconChoice ->
+                                    FilterChip(
+                                        selected = activeAppIcon == iconChoice,
+                                        onClick = { viewModel.selectAppIcon(iconChoice) },
+                                        label = { Text(iconChoice.label) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -629,6 +657,7 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChangelogItem("v1.3.0", "Real Linux-rootfs CLI auto-installers & device-code OAuth dialogs (Codex, OpenCode, Claude, GitHub gh), Custom App Launcher Logo Switcher (Classic, Liquid Glass, Terminal, Crimson), and redesigned Liquid Glass Update Screen.")
                             ChangelogItem("v1.2.1", "Fixed Linux Rootfs shell PATH/LD_LIBRARY_PATH/bash resolution so installed rootfs binaries (node, npm, agy, codex, opencode, claude) execute properly and auto-install when missing, and moved the Live User Dashboard badge into Settings so it never overlaps input fields.")
                             ChangelogItem("v1.2.0", "Live Top 1-10 Ranked Open/Uncensored GGUFs synced directly from Hugging Face Hub + 1-tap Raw Mode, AntiGravity (agy) / Codex / OpenCode / Claude CLI Account Login buttons in AI Engines & Workspace, and 1-tap GitHub Token generation & profile connect.")
                             ChangelogItem("v1.1.1", "Fixed 1.5GB-2.5GB+ large GGUF model auto-back/LMK crash during loading (Q8_0 KV cache, swa_full=false, pre-flight RAM guard & context fallback), added Continue with Google sign-in, and added AntiGravity (agy) & OpenCode CLI runners in Workspace.")
@@ -793,6 +822,43 @@ fun SettingsScreen(
             onComplete = viewModel::completeGeminiWizard
         )
     }
+
+    pendingCliAuth?.let { auth ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissCliAuthPrompt,
+            title = { Text("${auth.tool.title} Login", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    auth.userCode?.let { code ->
+                        Text("One-time verification code:", style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
+                        Text(code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = pColors.primary)
+                    }
+                    Text(auth.authUrl, style = MaterialTheme.typography.bodySmall, color = pColors.info)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    auth.userCode?.let { code ->
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Auth Code", code))
+                        Toast.makeText(context, "Copied $code", Toast.LENGTH_SHORT).show()
+                    }
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(auth.authUrl))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                    viewModel.dismissCliAuthPrompt()
+                }) {
+                    Text(if (auth.userCode != null) "Copy Code & Open Browser" else "Open Browser")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissCliAuthPrompt) { Text("Close") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -906,6 +972,9 @@ private fun ProvidersAndHarnessesSubPage(
                     }
                     OutlinedButton(onClick = { onRunCliLogin(CliToolKind.CLAUDE, "auth login") }, enabled = !loading) {
                         Text("Claude Login")
+                    }
+                    OutlinedButton(onClick = { onRunCliLogin(CliToolKind.GH, "auth login -h github.com -p https --web -s workflow") }, enabled = !loading) {
+                        Text("GitHub (gh) Login")
                     }
                 }
                 if (cliLog.isNotBlank()) {

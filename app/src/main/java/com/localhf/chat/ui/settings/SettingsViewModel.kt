@@ -10,8 +10,11 @@ import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
 import com.localhf.chat.crash.CrashHandler
 import com.localhf.chat.data.automation.AndroidAutomation
+import com.localhf.chat.data.cli.CliAuthPrompt
 import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.debug.TroubleshootManager
+import com.localhf.chat.ui.theme.AppIconManager
+import com.localhf.chat.ui.theme.AppLauncherIcon
 import com.localhf.chat.data.debug.TroubleshootReport
 import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.device.RootShell
@@ -169,11 +172,22 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val cliLog: StateFlow<String> = app.cliBridgeManager.cliLog
     val isCliBusy: StateFlow<Boolean> = app.cliBridgeManager.isBusy
+    val pendingCliAuthPrompt: StateFlow<CliAuthPrompt?> = app.cliBridgeManager.pendingAuthPrompt
+
+    private val _activeAppIcon = MutableStateFlow(AppIconManager.currentIcon(app))
+    val activeAppIcon: StateFlow<AppLauncherIcon> = _activeAppIcon.asStateFlow()
+
+    fun selectAppIcon(icon: AppLauncherIcon) {
+        AppIconManager.applyIcon(app, icon)
+        _activeAppIcon.value = icon
+        _geminiFeedback.value = "App logo updated to ${icon.label} (launcher may take a few seconds to refresh)"
+    }
+
+    fun dismissCliAuthPrompt() = app.cliBridgeManager.dismissAuthPrompt()
 
     fun runCliLoginAction(tool: CliToolKind, args: String) = viewModelScope.launch {
         val mode = DeviceAccessMode.fromKey(settingsStore.settingsFlow.first().deviceAccessMode)
         app.cliBridgeManager.runCliTool(tool, args, mode)
-        _geminiFeedback.value = "Executed `${tool.binaryName} $args`"
     }
     fun setDeviceAccessMode(mode: DeviceAccessMode) = viewModelScope.launch {
         settingsStore.setDeviceAccessMode(mode.key)
