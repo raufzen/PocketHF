@@ -314,16 +314,34 @@ class LinuxEnvironmentManager(
 
         try {
             val envPath = buildList {
-                val linuxUsrBin = File(rootfsDir, "usr/bin")
-                val linuxBin = File(rootfsDir, "bin")
-                if (linuxUsrBin.exists()) add(linuxUsrBin.absolutePath)
-                if (linuxBin.exists()) add(linuxBin.absolutePath)
+                add(File(homeDir, ".local/bin").apply { mkdirs() }.absolutePath)
+                add(File(homeDir, ".npm-global/bin").apply { mkdirs() }.absolutePath)
+                listOf(
+                    File(rootfsDir, "home/.local/bin"),
+                    File(rootfsDir, "usr/bin"),
+                    File(rootfsDir, "usr/bin/applets"),
+                    File(rootfsDir, "usr/local/bin"),
+                    File(rootfsDir, "bin")
+                ).forEach { dir -> if (dir.exists()) add(dir.absolutePath) }
                 add("/system/bin")
                 add("/system/xbin")
                 add("/vendor/bin")
             }.joinToString(":")
 
-            val shellBin = listOf("/system/bin/sh", "sh").firstOrNull { File(it).exists() || it == "sh" } ?: "sh"
+            val ldLibPath = listOf(
+                File(rootfsDir, "usr/lib"),
+                File(rootfsDir, "lib")
+            ).filter { it.exists() }.joinToString(":") { it.absolutePath }
+
+            val shellBin = listOf(
+                File(rootfsDir, "usr/bin/bash").absolutePath,
+                File(rootfsDir, "usr/bin/sh").absolutePath,
+                File(rootfsDir, "bin/bash").absolutePath,
+                File(rootfsDir, "bin/sh").absolutePath,
+                "/system/bin/sh",
+                "sh"
+            ).firstOrNull { it == "sh" || (File(it).exists() && File(it).canExecute()) } ?: "/system/bin/sh"
+
             val pb = ProcessBuilder(shellBin, "-c", trimmed)
             pb.directory(workDir.apply { mkdirs() })
             pb.redirectErrorStream(true)
@@ -332,7 +350,15 @@ class LinuxEnvironmentManager(
                 put("TMPDIR", tmpDir.absolutePath)
                 put("PATH", envPath)
                 put("PREFIX", File(rootfsDir, "usr").absolutePath)
+                put("NPM_CONFIG_PREFIX", File(homeDir, ".npm-global").absolutePath)
+                put("LANG", "en_US.UTF-8")
                 put("TERM", "xterm-256color")
+                if (ldLibPath.isNotBlank()) put("LD_LIBRARY_PATH", ldLibPath)
+                val certPem = File(rootfsDir, "usr/etc/tls/cert.pem")
+                if (certPem.isFile) {
+                    put("SSL_CERT_FILE", certPem.absolutePath)
+                    put("NODE_EXTRA_CA_CERTS", certPem.absolutePath)
+                }
             }
 
             val proc = pb.start()

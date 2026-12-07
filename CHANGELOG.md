@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.2.1
+- **Fixed Linux Rootfs Shell Execution & CLI Auto-Install**: `LinuxEnvironmentManager` now uses the installed rootfs `bash`/`sh`, exports `LD_LIBRARY_PATH`, `SSL_CERT_FILE`, `NPM_CONFIG_PREFIX`, and `~/.local/bin` / `~/.npm-global/bin` / `usr/bin/applets`, and `CliBridgeManager` auto-installs missing `agy`, `codex`, `opencode`, and `claude` binaries inside your installed rootfs before login.
+- **Fixed Overlapping `● 1 Live` Pill**: Moved **Live User Dashboard & Auth** cleanly into **Settings** so nothing overlaps text fields in Codex/Settings or Workspace Terminal.
+
 ## v1.2.0
 - **Live Top 1–10 Ranked Open / Uncensored GGUFs**: Tapping **Open / Uncensored** in Models now fetches the live **#1–#10** ranked abliterated, Dolphin, and uncensored GGUF repositories directly from Hugging Face Hub with download counts, likes, and a 1-tap **Raw Prompt Mode** toggle.
 - **AntiGravity (`agy`), Codex, OpenCode & Claude Account Logins**: Added dedicated CLI Account Login actions (`agy login`, `codex login --device-auth`, `opencode auth login`, `claude auth login`) in **Settings → AI Engines & Harnesses** alongside Workspace **CLI / Agy**.

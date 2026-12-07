@@ -72,6 +72,15 @@ class CliBridgeManager(
 
     suspend fun runCliTool(tool: CliToolKind, args: String, mode: DeviceAccessMode) {
         val cleanArgs = args.trim()
+        val hasBinary = runCommandRaw(mode, "command -v ${tool.binaryName} >/dev/null 2>&1 && echo FOUND").contains("FOUND")
+        if (!hasBinary) {
+            if (mode == DeviceAccessMode.SANDBOX && !linuxManager.isRootfsInstalled()) {
+                _cliLog.value += "\n[${tool.binaryName}] Linux Rootfs not installed. Open Workspace → Linux to install Rootfs, or use API keys below.\n"
+                return
+            }
+            _cliLog.value += "\n[${tool.binaryName}] Not found in PATH — installing automatically…\n"
+            installCliTool(tool, mode)
+        }
         val fullCmd = if (cleanArgs.isEmpty()) tool.sampleCommand else "${tool.binaryName} $cleanArgs"
         executeLogged(mode, fullCmd)
     }

@@ -129,7 +129,8 @@ private enum class SettingsPage(val title: String) {
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     updateViewModel: UpdateViewModel,
-    onOpenJarvis: () -> Unit = {}
+    onOpenJarvis: () -> Unit = {},
+    onOpenLiveDashboard: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val nativeInfo by viewModel.nativeInfo.collectAsStateWithLifecycle()
@@ -241,6 +242,14 @@ fun SettingsScreen(
                                     title = "Profile & Global Context",
                                     value = if (settings.globalContext.isBlank()) "Default" else "Configured",
                                     onClick = { showProfileDialog = true }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.AutoAwesome,
+                                    tint = pColors.success,
+                                    title = "Live User Dashboard & Auth",
+                                    value = "View Active & Registered",
+                                    valueColor = pColors.success,
+                                    onClick = onOpenLiveDashboard
                                 )
                             ),
                             listOf(
@@ -620,6 +629,7 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChangelogItem("v1.2.1", "Fixed Linux Rootfs shell PATH/LD_LIBRARY_PATH/bash resolution so installed rootfs binaries (node, npm, agy, codex, opencode, claude) execute properly and auto-install when missing, and moved the Live User Dashboard badge into Settings so it never overlaps input fields.")
                             ChangelogItem("v1.2.0", "Live Top 1-10 Ranked Open/Uncensored GGUFs synced directly from Hugging Face Hub + 1-tap Raw Mode, AntiGravity (agy) / Codex / OpenCode / Claude CLI Account Login buttons in AI Engines & Workspace, and 1-tap GitHub Token generation & profile connect.")
                             ChangelogItem("v1.1.1", "Fixed 1.5GB-2.5GB+ large GGUF model auto-back/LMK crash during loading (Q8_0 KV cache, swa_full=false, pre-flight RAM guard & context fallback), added Continue with Google sign-in, and added AntiGravity (agy) & OpenCode CLI runners in Workspace.")
                             ChangelogItem("v1.1.0", "iOS 27 Floating Liquid Glass bottom pill & cards, Optional Sign-Up/Login + Live User Dashboard (active/registered telemetry + Supabase/Firebase REST sync), Android Automation Accessibility Service + Agent UI tools, GitHub Profile Connect, and Workspace HTML Live Preview.")

@@ -313,7 +313,8 @@ fun PocketHfAppUi(
                         onOpenJarvis = {
                             openJarvisInChat = true
                             navigateToTab(TabRoute.Chat.route)
-                        }
+                        },
+                        onOpenLiveDashboard = { showLiveDashboard = true }
                     )
                 }
             }
@@ -367,27 +368,6 @@ fun PocketHfAppUi(
                             }
                         }
                     }
-                }
-            }
-
-            // Compact Live User Dashboard pill in top-end corner of overlay
-            Surface(
-                shape = CircleShape,
-                color = LiquidGlass.pillContainerColor(pColors),
-                border = BorderStroke(1.dp, LiquidGlass.rimBrush(pColors)),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = 8.dp)
-                    .clickable { showLiveDashboard = true }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(pColors.success))
-                    Icon(Icons.Default.Group, null, tint = pColors.primary, modifier = Modifier.size(14.dp))
-                    Text("${dashboardState.activeNowCount} Live", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = pColors.textPrimary)
                 }
             }
         }
