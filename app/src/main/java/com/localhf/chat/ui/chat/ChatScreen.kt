@@ -69,8 +69,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
@@ -80,6 +82,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
@@ -100,11 +103,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
@@ -143,6 +149,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import com.localhf.chat.data.export.ChatExporter
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -239,6 +246,11 @@ fun ChatScreen(
     var showAttachSheet by remember { mutableStateOf(false) }
     var showVoiceCall by remember { mutableStateOf(false) }
     var drawerSearch by remember { mutableStateOf("") }
+    var showChatOverflow by remember { mutableStateOf(false) }
+    var showFindInChat by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var editingText by remember { mutableStateOf("") }
 
     LaunchedEffect(launchJarvisRequested) {
         if (launchJarvisRequested) {
@@ -526,16 +538,69 @@ fun ChatScreen(
                     },
                     actions = {
                         if (messages.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        val md = viewModel.exportConversationMarkdown()
-                                        clipboard.setText(AnnotatedString(md))
-                                        snackbarHostState.showSnackbar("Chat exported to clipboard as Markdown")
-                                    }
+                            IconButton(onClick = {
+                                showFindInChat = !showFindInChat
+                                if (!showFindInChat) findQuery = ""
+                            }) {
+                                Icon(Icons.Default.Search, contentDescription = "Find in chat")
+                            }
+                            Box {
+                                IconButton(onClick = { showChatOverflow = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Chat actions")
                                 }
-                            ) {
-                                Icon(Icons.Default.IosShare, contentDescription = "Export Chat")
+                                DropdownMenu(
+                                    expanded = showChatOverflow,
+                                    onDismissRequest = { showChatOverflow = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Fork Conversation") },
+                                        leadingIcon = { Icon(Icons.Default.CallSplit, null) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            viewModel.forkConversation()
+                                            scope.launch { snackbarHostState.showSnackbar("Branched into new conversation") }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Export Markdown (Share / Copy)") },
+                                        leadingIcon = { Icon(Icons.Default.IosShare, null) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            scope.launch {
+                                                val md = viewModel.exportConversationMarkdown()
+                                                clipboard.setText(AnnotatedString(md))
+                                                val share = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/markdown"
+                                                    putExtra(Intent.EXTRA_SUBJECT, "PocketHF Chat")
+                                                    putExtra(Intent.EXTRA_TEXT, md)
+                                                }
+                                                context.startActivity(Intent.createChooser(share, "Share Markdown"))
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Export JSON to Clipboard") },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            scope.launch {
+                                                val jsonStr = viewModel.exportConversationJson()
+                                                clipboard.setText(AnnotatedString(jsonStr))
+                                                snackbarHostState.showSnackbar("Copied conversation JSON")
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (settings.rawPromptMode) "Disable Raw Prompt Mode" else "Enable Raw Prompt Mode")
+                                        },
+                                        leadingIcon = { Icon(Icons.Default.Terminal, null) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            viewModel.toggleRawPromptMode()
+                                        }
+                                    )
+                                }
                             }
                         }
                         IconButton(onClick = { viewModel.createNewConversation() }) {
@@ -552,6 +617,73 @@ fun ChatScreen(
                     .padding(innerPadding)
                     .imePadding()
             ) {
+                // Live Context Window + Raw Prompt Mode HUD
+                if (messages.isNotEmpty() || settings.rawPromptMode) {
+                    val estTokens = remember(messages) { ChatExporter.estimateConversationTokens(messages) }
+                    val maxCtx = settings.contextSize.coerceAtLeast(512)
+                    val ctxRatio = (estTokens.toFloat() / maxCtx.toFloat()).coerceIn(0f, 1f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(pColors.surface.copy(alpha = 0.65f))
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Ctx ~$estTokens/$maxCtx tok",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (ctxRatio > 0.85f) pColors.warning else pColors.textSecondary
+                        )
+                        LinearProgressIndicator(
+                            progress = { ctxRatio },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp),
+                            color = if (ctxRatio > 0.85f) pColors.warning else pColors.primary
+                        )
+                        if (settings.rawPromptMode) {
+                            Text(
+                                text = "RAW MODE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = pColors.warning,
+                                modifier = Modifier.clickable { viewModel.toggleRawPromptMode() }
+                            )
+                        }
+                    }
+                }
+
+                // Find in Chat bar
+                AnimatedVisibility(visible = showFindInChat) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(pColors.card)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val matchCount = if (findQuery.isBlank()) 0 else messages.count {
+                            it.content.contains(findQuery, ignoreCase = true)
+                        }
+                        OutlinedTextField(
+                            value = findQuery,
+                            onValueChange = { findQuery = it },
+                            placeholder = { Text("Find in messages…") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("$matchCount", style = MaterialTheme.typography.labelMedium, color = pColors.primary)
+                        IconButton(onClick = {
+                            showFindInChat = false
+                            findQuery = ""
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close find")
+                        }
+                    }
+                }
+
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (messages.isEmpty()) {
                         EmptyChatView(
@@ -574,13 +706,16 @@ fun ChatScreen(
                             onPickPrompt = { prompt -> viewModel.sendMessage(prompt) }
                         )
                     } else {
+                        val visibleMessages = if (showFindInChat && findQuery.isNotBlank()) {
+                            messages.filter { it.content.contains(findQuery, ignoreCase = true) }
+                        } else messages
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(messages, key = { "msg_${it.id}" }) { msg ->
+                            items(visibleMessages, key = { "msg_${it.id}" }) { msg ->
                                 val isLastAssistant = msg.role == "assistant" && msg.id == messages.lastOrNull()?.id
                                 MessageBubble(
                                     message = msg,
@@ -588,12 +723,21 @@ fun ChatScreen(
                                     isStreaming = isLastAssistant && isGenerating,
                                     isSpeaking = speakingMessageId == msg.id,
                                     canRegenerate = isLastAssistant && !isGenerating && isModelReady,
+                                    canForkOrEdit = !isGenerating,
                                     onToggleSpeak = { viewModel.toggleSpeakMessage(msg.id, msg.content) },
                                     onCopy = {
                                         clipboard.setText(AnnotatedString(msg.content))
                                         scope.launch { snackbarHostState.showSnackbar("Copied to clipboard") }
                                     },
                                     onRegenerate = { viewModel.regenerateLastReply() },
+                                    onEditUserMessage = {
+                                        editingMessage = msg
+                                        editingText = msg.content
+                                    },
+                                    onForkFromHere = {
+                                        viewModel.forkConversation(upToMessageId = msg.id)
+                                        scope.launch { snackbarHostState.showSnackbar("Branched conversation from message") }
+                                    },
                                     onSaveImage = { path ->
                                         scope.launch {
                                             val ok = saveImageToGallery(context, path)
@@ -802,6 +946,23 @@ fun ChatScreen(
                             IconButton(onClick = { viewModel.attachImage(null) }, modifier = Modifier.size(24.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                             }
+                        }
+                    }
+                }
+
+                // Quick Prompt Templates Strip when composer empty
+                if (inputText.isBlank() && settings.promptTemplates.isNotEmpty() && !isGenerating) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(settings.promptTemplates, key = { it.id }) { tpl ->
+                            AssistChip(
+                                onClick = { viewModel.applyTemplate(tpl.content) },
+                                label = { Text(tpl.title, style = MaterialTheme.typography.labelSmall) }
+                            )
                         }
                     }
                 }
@@ -1022,6 +1183,35 @@ fun ChatScreen(
                 ) {
                     Text("Switch Model")
                 }
+            }
+        )
+    }
+
+    editingMessage?.let { targetMsg ->
+        AlertDialog(
+            onDismissRequest = { editingMessage = null },
+            title = { Text("Edit Prompt & Resend", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editingText,
+                    onValueChange = { editingText = it },
+                    minLines = 3,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = editingText
+                        editingMessage = null
+                        viewModel.editUserMessageAndResend(targetMsg.id, updated)
+                    },
+                    enabled = editingText.isNotBlank()
+                ) { Text("Save & Resend") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMessage = null }) { Text("Cancel") }
             }
         )
     }
@@ -1766,9 +1956,12 @@ private fun MessageBubble(
     isStreaming: Boolean,
     isSpeaking: Boolean,
     canRegenerate: Boolean,
+    canForkOrEdit: Boolean,
     onToggleSpeak: () -> Unit,
     onCopy: () -> Unit,
     onRegenerate: () -> Unit,
+    onEditUserMessage: () -> Unit,
+    onForkFromHere: () -> Unit,
     onSaveImage: (String) -> Unit
 ) {
     val pColors = LocalPocketColors.current
@@ -1842,6 +2035,26 @@ private fun MessageBubble(
                         lineHeight = (21f * fontScale).sp,
                         color = pColors.onBackground
                     )
+                    if (canForkOrEdit) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit and resend",
+                                tint = pColors.textSecondary,
+                                modifier = Modifier.size(14.dp).clickable { onEditUserMessage() }
+                            )
+                            Icon(
+                                imageVector = Icons.Default.CallSplit,
+                                contentDescription = "Fork from here",
+                                tint = pColors.textSecondary,
+                                modifier = Modifier.size(14.dp).clickable { onForkFromHere() }
+                            )
+                        }
+                    }
                 } else {
                     FormattedAssistantMessage(
                         text = displayContent,
@@ -1923,6 +2136,7 @@ private suspend fun saveImageToGallery(context: Context, localPath: String): Boo
 private sealed interface MessageSegment {
     data class TextBlock(val text: String) : MessageSegment
     data class ThinkBlock(val text: String) : MessageSegment
+    data class ToolStep(val toolName: String, val output: String) : MessageSegment
     data class CodeBlock(val language: String, val code: String) : MessageSegment
 }
 
@@ -1965,7 +2179,12 @@ private fun splitCodeBlocks(raw: String): List<MessageSegment> {
                 lang = trimmed.removePrefix("```").trim()
                 inCode = true
             } else {
-                segments.add(MessageSegment.CodeBlock(lang, codeBuf.toString().trimEnd()))
+                val contentStr = codeBuf.toString().trimEnd()
+                if (lang.startsWith("tool:", ignoreCase = true)) {
+                    segments.add(MessageSegment.ToolStep(lang.substringAfter(':').trim(), contentStr))
+                } else {
+                    segments.add(MessageSegment.CodeBlock(lang, contentStr))
+                }
                 codeBuf.clear()
                 lang = ""
                 inCode = false
@@ -2100,6 +2319,53 @@ private fun FormattedAssistantMessage(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         segments.forEach { segment ->
             when (segment) {
+                is MessageSegment.ToolStep -> {
+                    var expanded by remember { mutableStateOf(false) }
+                    Surface(
+                        color = pColors.thinkingBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, pColors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = !expanded }
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Terminal, null, tint = pColors.info, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Tool step • ${segment.toolName}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = pColors.info
+                                    )
+                                }
+                                Icon(
+                                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = "Toggle tool step",
+                                    tint = pColors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = expanded) {
+                                Text(
+                                    text = segment.output,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = (12f * fontScale).sp,
+                                    color = pColors.textSecondary,
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .horizontalScroll(rememberScrollState())
+                                )
+                            }
+                        }
+                    }
+                }
                 is MessageSegment.ThinkBlock -> {
                     var expanded by remember { mutableStateOf(false) }
                     Surface(

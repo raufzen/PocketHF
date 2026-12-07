@@ -1,13 +1,20 @@
 package com.localhf.chat.data.agent
 
+import com.localhf.chat.data.device.DeviceAccess
+import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.linux.LinuxEnvironmentManager
 import com.localhf.chat.data.local.AgentMemoryItem
 import com.localhf.chat.data.local.SettingsDataStore
 import com.localhf.chat.data.local.UserNoteItem
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 import java.util.UUID
 
@@ -25,7 +32,8 @@ data class PendingToolApproval(
 
 class AgentToolExecutor(
     private val linuxManager: LinuxEnvironmentManager,
-    private val settingsDataStore: SettingsDataStore
+    private val settingsDataStore: SettingsDataStore,
+    private val okHttpClient: OkHttpClient = OkHttpClient()
 ) {
     private val _pendingApproval = MutableStateFlow<PendingToolApproval?>(null)
     val pendingApproval: StateFlow<PendingToolApproval?> = _pendingApproval.asStateFlow()
@@ -45,9 +53,11 @@ class AgentToolExecutor(
         |[[TOOL:read_file|{"path":"notes.txt"}]]
         |[[TOOL:write_file|{"path":"hello.py","content":"print('hi')"}]]
         |[[TOOL:run_shell|{"command":"ls -la"}]]
+        |[[TOOL:fetch_url|{"url":"https://example.com"}]]
+        |[[TOOL:device_shell|{"command":"getprop ro.product.model"}]]
         |[[TOOL:save_memory|{"title":"User preference","content":"Prefers concise Kotlin"}]]
         |[[TOOL:save_note|{"title":"Todo","content":"Review PR"}]]
-        |Only call a tool when genuinely helpful. Never fabricate tool results.
+        |Only call a tool when genuinely helpful (`device_shell` requires user-enabled Shizuku/Root in Settings). Never fabricate tool results.
     """.trimMargin()
 
     fun parseToolCall(text: String): ParsedToolCall? = parseToolTag(text)
@@ -64,6 +74,22 @@ class AgentToolExecutor(
             val name = inner.substring(0, sep).trim()
             val args = inner.substring(sep + 1).trim()
             return ParsedToolCall(name = name, argsJson = args)
+        }
+
+        fun stripHtmlToText(rawHtml: String, maxChars: Int = 8000): String {
+            return rawHtml
+                .replace(Regex("(?is)<(script|style|noscript)[^>]*>.*?</\\1>"), " ")
+                .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</li>|</h[1-6]>"), "\n")
+                .replace(Regex("<[^>]+>"), " ")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace(Regex("[ \\t\\x0B\\f\\r]+"), " ")
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
+                .take(maxChars)
         }
     }
 
@@ -86,7 +112,9 @@ class AgentToolExecutor(
     suspend fun executeTool(call: ParsedToolCall, autoApproveSafe: Boolean): String {
         val args = runCatching { JSONObject(call.argsJson) }.getOrElse { JSONObject() }
         val isSafeRead = call.name in setOf("list_files", "read_file", "save_memory", "save_note")
+        val alwaysRequireConfirm = call.name == "device_shell"
         val needsPrompt = when {
+            alwaysRequireConfirm -> true
             allowAllThisSession -> false
             isSafeRead && autoApproveSafe -> false
             else -> true
@@ -95,6 +123,8 @@ class AgentToolExecutor(
         if (needsPrompt) {
             val summary = when (call.name) {
                 "run_shell" -> "Run shell: ${args.optString("command")}"
+                "device_shell" -> "Run privileged device shell: ${args.optString("command")}"
+                "fetch_url" -> "Fetch webpage: ${args.optString("url")}"
                 "write_file" -> "Write file: ${args.optString("path")}"
                 else -> "Run ${call.name}"
             }
@@ -137,6 +167,39 @@ class AgentToolExecutor(
                     val cmd = args.optString("command")
                     val res = linuxManager.runShellCommand(cmd)
                     "Exit code: ${res.exitCode}\n${res.output.ifBlank { "(no output)" }}"
+                }
+                "device_shell" -> {
+                    val prefs = settingsDataStore.settingsFlow.first()
+                    val mode = DeviceAccessMode.fromKey(prefs.deviceAccessMode)
+                    if (!prefs.agentDeviceShellEnabled || mode == DeviceAccessMode.SANDBOX) {
+                        "device_shell is disabled. Ask user to select Shizuku/Root and enable 'Allow Agent Device Shell' in Settings → Device Access."
+                    } else {
+                        val cmd = args.optString("command")
+                        val res = DeviceAccess.runDeviceShell(mode, cmd)
+                        "Mode: ${mode.label} • Exit code: ${res.exitCode}\n${res.output.ifBlank { "(no output)" }}"
+                    }
+                }
+                "fetch_url" -> {
+                    val prefs = settingsDataStore.settingsFlow.first()
+                    if (!prefs.agentWebFetchEnabled) {
+                        "fetch_url is disabled in Settings → Agents."
+                    } else {
+                        val rawUrl = args.optString("url").trim()
+                        require(rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
+                            "Only http:// or https:// URLs are allowed."
+                        }
+                        withContext(Dispatchers.IO) {
+                            val req = Request.Builder()
+                                .url(rawUrl)
+                                .header("User-Agent", "PocketHF/1.0")
+                                .build()
+                            okHttpClient.newCall(req).execute().use { resp ->
+                                val body = resp.body?.string().orEmpty()
+                                val cleaned = stripHtmlToText(body)
+                                "HTTP ${resp.code} ($rawUrl)\n\n${cleaned.ifBlank { "(empty response)" }}"
+                            }
+                        }
+                    }
                 }
                 "save_memory" -> {
                     val title = args.optString("title", "Memory")

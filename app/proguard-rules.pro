@@ -1,4 +1,7 @@
 -keep class com.localhf.chat.data.model.** { *; }
 -keepclassmembers class com.localhf.chat.data.model.** { *; }
+-keep class com.localhf.chat.data.device.DeviceShellService { *; }
+-keepclassmembers class com.localhf.chat.data.device.DeviceShellService { *; }
+-keep class rikka.shizuku.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**

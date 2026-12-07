@@ -54,6 +54,13 @@ data class UserNoteItem(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Serializable
+data class PromptTemplate(
+    val id: String,
+    val title: String,
+    val content: String
+)
+
 data class AppSettings(
     val hfToken: String = "",
     val activeModelId: String = "",
@@ -103,7 +110,14 @@ data class AppSettings(
     val memories: List<AgentMemoryItem> = emptyList(),
     val customSlashCommands: List<CustomSlashCommand> = emptyList(),
     val notes: List<UserNoteItem> = emptyList(),
-    val pinnedConversationIds: Set<Long> = emptySet()
+    val pinnedConversationIds: Set<Long> = emptySet(),
+    val rawPromptMode: Boolean = false,
+    val deviceAccessMode: String = "SANDBOX",
+    val agentDeviceShellEnabled: Boolean = false,
+    val agentWebFetchEnabled: Boolean = true,
+    val gitHubToken: String = "",
+    val themeQuickPanelEnabled: Boolean = false,
+    val promptTemplates: List<PromptTemplate> = DEFAULT_TEMPLATES
 ) {
     val activeGeminiApiKey: String?
         get() = geminiApiKeys.getOrNull(activeGeminiKeyIndex) ?: geminiApiKeys.firstOrNull()
@@ -117,6 +131,11 @@ data class AppSettings(
     }
 
     companion object {
+        val DEFAULT_TEMPLATES = listOf(
+            PromptTemplate("tpl_code", "Code Review", "Review this code for bugs, edge cases, and performance bottlenecks:\n\n"),
+            PromptTemplate("tpl_explain", "Concise Summary", "Summarize the key points in 5 crisp bullet points:\n\n"),
+            PromptTemplate("tpl_raw", "Raw Unfiltered Test", "Respond directly with exact technical details and no extra filler:\n\n")
+        )
         const val DEFAULT_SYSTEM_PROMPT =
             "You are PocketHF, a helpful, concise AI assistant running on the user's Android device."
         const val DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
@@ -185,6 +204,13 @@ class SettingsDataStore(private val context: Context) {
         val CUSTOM_COMMANDS_JSON = stringPreferencesKey("custom_commands_json")
         val NOTES_JSON = stringPreferencesKey("notes_json")
         val PINNED_CHATS = stringPreferencesKey("pinned_chats")
+        val RAW_PROMPT_MODE = booleanPreferencesKey("raw_prompt_mode")
+        val DEVICE_ACCESS_MODE = stringPreferencesKey("device_access_mode")
+        val AGENT_DEVICE_SHELL = booleanPreferencesKey("agent_device_shell")
+        val AGENT_WEB_FETCH = booleanPreferencesKey("agent_web_fetch")
+        val GITHUB_TOKEN = stringPreferencesKey("github_token")
+        val THEME_QUICK_PANEL = booleanPreferencesKey("theme_quick_panel")
+        val PROMPT_TEMPLATES_JSON = stringPreferencesKey("prompt_templates_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -216,6 +242,11 @@ class SettingsDataStore(private val context: Context) {
             .split(",")
             .mapNotNull { it.trim().toLongOrNull() }
             .toSet()
+
+        val templates = runCatching {
+            val raw = prefs[Keys.PROMPT_TEMPLATES_JSON].orEmpty()
+            if (raw.isBlank()) AppSettings.DEFAULT_TEMPLATES else json.decodeFromString<List<PromptTemplate>>(raw)
+        }.getOrDefault(AppSettings.DEFAULT_TEMPLATES)
 
         AppSettings(
             hfToken = prefs[Keys.HF_TOKEN].orEmpty(),
@@ -272,7 +303,14 @@ class SettingsDataStore(private val context: Context) {
             memories = memories,
             customSlashCommands = customCommands,
             notes = notes,
-            pinnedConversationIds = pinnedIds
+            pinnedConversationIds = pinnedIds,
+            rawPromptMode = prefs[Keys.RAW_PROMPT_MODE] ?: false,
+            deviceAccessMode = prefs[Keys.DEVICE_ACCESS_MODE] ?: "SANDBOX",
+            agentDeviceShellEnabled = prefs[Keys.AGENT_DEVICE_SHELL] ?: false,
+            agentWebFetchEnabled = prefs[Keys.AGENT_WEB_FETCH] ?: true,
+            gitHubToken = prefs[Keys.GITHUB_TOKEN].orEmpty(),
+            themeQuickPanelEnabled = prefs[Keys.THEME_QUICK_PANEL] ?: false,
+            promptTemplates = templates
         )
     }
 
@@ -528,6 +566,55 @@ class SettingsDataStore(private val context: Context) {
                 .toMutableSet()
             if (!set.add(conversationId)) set.remove(conversationId)
             prefs[Keys.PINNED_CHATS] = set.joinToString(",")
+        }
+    }
+
+    suspend fun setRawPromptMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.RAW_PROMPT_MODE] = enabled }
+    }
+
+    suspend fun setDeviceAccessMode(modeKey: String) {
+        context.dataStore.edit { it[Keys.DEVICE_ACCESS_MODE] = modeKey }
+    }
+
+    suspend fun setAgentDeviceShellEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AGENT_DEVICE_SHELL] = enabled }
+    }
+
+    suspend fun setAgentWebFetchEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AGENT_WEB_FETCH] = enabled }
+    }
+
+    suspend fun setGitHubToken(token: String) {
+        context.dataStore.edit { it[Keys.GITHUB_TOKEN] = token.trim() }
+    }
+
+    suspend fun setThemeQuickPanelEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.THEME_QUICK_PANEL] = enabled }
+    }
+
+    suspend fun upsertPromptTemplate(template: PromptTemplate) {
+        context.dataStore.edit { prefs ->
+            val current = runCatching {
+                val raw = prefs[Keys.PROMPT_TEMPLATES_JSON].orEmpty()
+                if (raw.isBlank()) AppSettings.DEFAULT_TEMPLATES.toMutableList()
+                else json.decodeFromString<List<PromptTemplate>>(raw).toMutableList()
+            }.getOrElse { AppSettings.DEFAULT_TEMPLATES.toMutableList() }
+            current.removeAll { it.id == template.id }
+            current.add(0, template)
+            prefs[Keys.PROMPT_TEMPLATES_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun removePromptTemplate(id: String) {
+        context.dataStore.edit { prefs ->
+            val current = runCatching {
+                val raw = prefs[Keys.PROMPT_TEMPLATES_JSON].orEmpty()
+                if (raw.isBlank()) AppSettings.DEFAULT_TEMPLATES.toMutableList()
+                else json.decodeFromString<List<PromptTemplate>>(raw).toMutableList()
+            }.getOrElse { AppSettings.DEFAULT_TEMPLATES.toMutableList() }
+            current.removeAll { it.id == id }
+            prefs[Keys.PROMPT_TEMPLATES_JSON] = json.encodeToString(current)
         }
     }
 }

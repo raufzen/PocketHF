@@ -1,8 +1,11 @@
 package com.localhf.chat
 
 import android.app.Application
+import com.localhf.chat.crash.CrashHandler
 import com.localhf.chat.data.agent.AgentToolExecutor
+import com.localhf.chat.data.device.DeviceAccess
 import com.localhf.chat.data.download.ModelDownloadManager
+import com.localhf.chat.data.github.GitHubManager
 import com.localhf.chat.data.linux.LinuxEnvironmentManager
 import com.localhf.chat.data.local.AppDatabase
 import com.localhf.chat.data.local.SettingsDataStore
@@ -10,6 +13,7 @@ import com.localhf.chat.data.remote.GeminiApi
 import com.localhf.chat.data.remote.HuggingFaceApi
 import com.localhf.chat.data.remote.OpenAiCompatibleApi
 import com.localhf.chat.data.repository.ChatRepository
+import com.localhf.chat.data.security.PrivateSpaceManager
 import com.localhf.chat.data.update.AppUpdater
 import com.localhf.chat.data.voice.VoiceManager
 import com.localhf.llama.LlamaEngine
@@ -40,9 +44,17 @@ class PocketHfApp : Application() {
         private set
     lateinit var appUpdater: AppUpdater
         private set
+    lateinit var privateSpaceManager: PrivateSpaceManager
+        private set
+    lateinit var gitHubManager: GitHubManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        CrashHandler.install(this)
+        if (CrashHandler.isCrashProcess(this)) return
+
+        DeviceAccess.init(this)
         database = AppDatabase.getInstance(this)
         settingsDataStore = SettingsDataStore(this)
         huggingFaceApi = HuggingFaceApi()
@@ -54,8 +66,11 @@ class PocketHfApp : Application() {
         )
         agentToolExecutor = AgentToolExecutor(
             linuxManager = linuxEnvironmentManager,
-            settingsDataStore = settingsDataStore
+            settingsDataStore = settingsDataStore,
+            okHttpClient = huggingFaceApi.okHttpClient
         )
+        privateSpaceManager = PrivateSpaceManager(this)
+        gitHubManager = GitHubManager(huggingFaceApi.okHttpClient)
         voiceManager = VoiceManager(
             context = this,
             okHttpClient = huggingFaceApi.okHttpClient,

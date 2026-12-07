@@ -33,6 +33,20 @@ class ModelsViewModel(application: Application) : AndroidViewModel(application) 
     val engineState: StateFlow<EngineState> = repository.engineState
     val downloads: StateFlow<Map<String, DownloadTaskState>> = downloadManager.downloads
     val starterModels: List<StarterModel> = HfModelUtils.starterModels
+    val openUncensoredModels: List<StarterModel> = HfModelUtils.openUncensoredModels
+
+    enum class CatalogSection(val label: String) {
+        STARTER("Starter"),
+        OPEN_UNCENSORED("Open / Uncensored"),
+        ALL("All Curated")
+    }
+
+    private val _selectedCatalogSection = MutableStateFlow(CatalogSection.STARTER)
+    val selectedCatalogSection: StateFlow<CatalogSection> = _selectedCatalogSection.asStateFlow()
+
+    fun selectCatalogSection(section: CatalogSection) {
+        _selectedCatalogSection.value = section
+    }
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()

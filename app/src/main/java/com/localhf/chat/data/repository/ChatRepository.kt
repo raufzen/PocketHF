@@ -262,6 +262,11 @@ class ChatRepository(
     }
 
     private fun buildEffectiveSystemPrompt(prefs: AppSettings, includeTools: Boolean): String {
+        if (prefs.rawPromptMode) {
+            return if (includeTools && prefs.agentModeEnabled) {
+                agentToolExecutor.buildAgentToolsInstruction().trim()
+            } else ""
+        }
         val parts = mutableListOf<String>()
         parts += prefs.systemPrompt.ifBlank { AppSettings.DEFAULT_SYSTEM_PROMPT }
         if (prefs.userName.isNotBlank() && prefs.userName != "Explorer") {
@@ -687,6 +692,40 @@ class ChatRepository(
         syncedConversationId = null
         sendMessageAndStream(conversationId, lastUser.content)
     }
+
+    suspend fun forkConversation(sourceConversationId: Long, upToMessageId: Long? = null): Long {
+        val sourceMessages = messageDao.getByConversation(sourceConversationId)
+        val slice = if (upToMessageId != null) {
+            sourceMessages.takeWhile { it.id <= upToMessageId }
+        } else sourceMessages
+        val newTitle = "Branch • " + (slice.firstOrNull { it.role == "user" }?.content
+            ?.replace("\n", " ")?.take(30)?.ifBlank { "Fork" } ?: "Fork")
+        val newId = conversationDao.insert(ConversationEntity(title = newTitle))
+        slice.forEach { msg ->
+            messageDao.insert(
+                MessageEntity(
+                    conversationId = newId,
+                    role = msg.role,
+                    content = msg.content,
+                    modelName = msg.modelName,
+                    tokensPerSec = msg.tokensPerSec,
+                    imagePath = msg.imagePath
+                )
+            )
+        }
+        return newId
+    }
+
+    suspend fun editUserMessageAndResend(conversationId: Long, userMessageId: Long, newContent: String) {
+        val clean = newContent.trim()
+        if (clean.isEmpty()) return
+        val all = messageDao.getByConversation(conversationId)
+        all.filter { it.id >= userMessageId }.forEach { messageDao.deleteById(it.id) }
+        syncedConversationId = null
+        sendMessageAndStream(conversationId, clean)
+    }
+
+    suspend fun importExternalGguf(uri: Uri) = downloadManager.importLocalGguf(uri)
 
     suspend fun getNativeSystemInfo(): String = llamaEngine.getSystemInfo()
 }

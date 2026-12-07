@@ -1,6 +1,10 @@
 package com.localhf.chat.ui.tools
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -35,13 +39,18 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.BookmarkAdded
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
@@ -49,6 +58,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,11 +66,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -75,16 +85,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.localhf.chat.data.device.DeviceAccessMode
+import com.localhf.chat.data.device.RootShell
+import com.localhf.chat.data.device.ShizukuShell
+import com.localhf.chat.data.github.GitHubRepoInfo
 import com.localhf.chat.data.linux.LinuxInstallState
 import com.localhf.chat.data.linux.RootfsMirror
 import com.localhf.chat.data.linux.WorkspaceFileEntry
 import com.localhf.chat.data.model.HfModelUtils
+import com.localhf.chat.data.security.PrivateVaultEntry
 import com.localhf.chat.ui.settings.SettingsViewModel
 import com.localhf.chat.ui.theme.LocalPocketColors
 import java.io.File
@@ -106,6 +123,17 @@ fun WorkspaceScreen(
     val currentDir by workspaceViewModel.currentDir.collectAsStateWithLifecycle()
     val files by workspaceViewModel.files.collectAsStateWithLifecycle()
     val feedback by workspaceViewModel.feedback.collectAsStateWithLifecycle()
+    val terminalMode by workspaceViewModel.terminalMode.collectAsStateWithLifecycle()
+    val deviceTerminalLog by workspaceViewModel.deviceTerminalLog.collectAsStateWithLifecycle()
+    val isDeviceCmdRunning by workspaceViewModel.isDeviceCmdRunning.collectAsStateWithLifecycle()
+    val shizukuStatus by workspaceViewModel.shizukuStatus.collectAsStateWithLifecycle()
+    val rootStatus by workspaceViewModel.rootStatus.collectAsStateWithLifecycle()
+    val vaultConfigured by workspaceViewModel.vaultConfigured.collectAsStateWithLifecycle()
+    val vaultUnlocked by workspaceViewModel.vaultUnlocked.collectAsStateWithLifecycle()
+    val vaultEntries by workspaceViewModel.vaultEntries.collectAsStateWithLifecycle()
+    val inspectedRepo by workspaceViewModel.inspectedRepo.collectAsStateWithLifecycle()
+    val userRepos by workspaceViewModel.userRepos.collectAsStateWithLifecycle()
+    val isGitHubBusy by workspaceViewModel.isGitHubBusy.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedback) {
@@ -161,21 +189,30 @@ fun WorkspaceScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            TabRow(
+            ScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = c.surface,
-                contentColor = c.accent
+                contentColor = c.accent,
+                edgePadding = 8.dp
             ) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Terminal") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Files") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Notes & Tools") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Private Space") })
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("GitHub") })
+                Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Notes & Tools") })
             }
 
             when (selectedTab) {
                 0 -> TerminalTab(
-                    terminalOutput = terminalOutput,
-                    isRunning = isCommandRunning,
+                    terminalOutput = if (terminalMode == DeviceAccessMode.SANDBOX) terminalOutput else deviceTerminalLog,
+                    isRunning = if (terminalMode == DeviceAccessMode.SANDBOX) isCommandRunning else isDeviceCmdRunning,
                     installState = installState,
+                    terminalMode = terminalMode,
+                    shizukuStatus = shizukuStatus,
+                    rootStatus = rootStatus,
+                    onSelectMode = { workspaceViewModel.setTerminalMode(it) },
+                    onGrantShizuku = { workspaceViewModel.requestShizukuGrant() },
+                    onTestRoot = { workspaceViewModel.checkRootAccess() },
                     onRunCommand = { workspaceViewModel.runCommand(it) },
                     onStopCommand = { workspaceViewModel.stopCommand() },
                     onClear = { workspaceViewModel.clearTerminal() },
@@ -194,6 +231,28 @@ fun WorkspaceScreen(
                     onDelete = { workspaceViewModel.deleteEntry(it.path) },
                     onRefresh = { workspaceViewModel.refreshFiles() },
                     onAttachToChat = onAttachFileToChat
+                )
+                2 -> PrivateSpaceTab(
+                    isConfigured = vaultConfigured,
+                    isUnlocked = vaultUnlocked,
+                    entries = vaultEntries,
+                    onCreateVault = { workspaceViewModel.createVault(it) },
+                    onUnlockVault = { workspaceViewModel.unlockVault(it) },
+                    onLockVault = { workspaceViewModel.lockVault() },
+                    onSaveEntry = { title, body, cat -> workspaceViewModel.saveVaultEntry(title, body, cat) },
+                    onDeleteEntry = { workspaceViewModel.deleteVaultEntry(it) },
+                    onWipeVault = { workspaceViewModel.wipeVault() },
+                    onSendToChat = { entry -> onSendNoteToChat("${entry.title}\n\n${entry.content}") }
+                )
+                3 -> GitHubTab(
+                    savedToken = settings.gitHubToken,
+                    inspectedRepo = inspectedRepo,
+                    userRepos = userRepos,
+                    isBusy = isGitHubBusy,
+                    onSaveToken = { workspaceViewModel.saveGitHubToken(it) },
+                    onInspectRepo = { workspaceViewModel.inspectGitHubRepo(it) },
+                    onCloneRepo = { repo, br -> workspaceViewModel.cloneRepoToWorkspace(repo, br) },
+                    onLoadMyRepos = { workspaceViewModel.loadMyGitHubRepos() }
                 )
                 else -> NotesMemoryCommandsTab(
                     settings = settings,
@@ -228,6 +287,12 @@ private fun TerminalTab(
     terminalOutput: String,
     isRunning: Boolean,
     installState: LinuxInstallState,
+    terminalMode: DeviceAccessMode,
+    shizukuStatus: ShizukuShell.Status,
+    rootStatus: RootShell.Status,
+    onSelectMode: (DeviceAccessMode) -> Unit,
+    onGrantShizuku: () -> Unit,
+    onTestRoot: () -> Unit,
     onRunCommand: (String) -> Unit,
     onStopCommand: () -> Unit,
     onClear: () -> Unit,
@@ -247,8 +312,42 @@ private fun TerminalTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Execution target selector: Sandbox / Shizuku / Root su
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DeviceAccessMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = terminalMode == mode,
+                    onClick = { onSelectMode(mode) },
+                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
+                )
+            }
+            if (terminalMode == DeviceAccessMode.SHIZUKU && !shizukuStatus.ready) {
+                AssistChip(
+                    onClick = onGrantShizuku,
+                    label = {
+                        Text(
+                            if (shizukuStatus.running) "Grant Shizuku" else "Open Shizuku",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                )
+            }
+            if (terminalMode == DeviceAccessMode.ROOT && rootStatus.check != RootShell.CheckState.GRANTED) {
+                AssistChip(
+                    onClick = onTestRoot,
+                    label = { Text("Test Root (su)", style = MaterialTheme.typography.labelSmall) }
+                )
+            }
+        }
+
         // Quick status + Linux download banner if not installed
-        if (installState !is LinuxInstallState.Installed) {
+        if (terminalMode == DeviceAccessMode.SANDBOX && installState !is LinuxInstallState.Installed) {
             Surface(
                 color = c.surface,
                 shape = RoundedCornerShape(14.dp),
@@ -843,4 +942,304 @@ private fun LinuxInstallerDialog(
             TextButton(onClick = onDismiss) { Text("Done") }
         }
     )
+}
+
+@Composable
+private fun PrivateSpaceTab(
+    isConfigured: Boolean,
+    isUnlocked: Boolean,
+    entries: List<PrivateVaultEntry>,
+    onCreateVault: (String) -> Unit,
+    onUnlockVault: (String) -> Unit,
+    onLockVault: () -> Unit,
+    onSaveEntry: (String, String, String) -> Unit,
+    onDeleteEntry: (String) -> Unit,
+    onWipeVault: () -> Unit,
+    onSendToChat: (PrivateVaultEntry) -> Unit
+) {
+    val c = LocalPocketColors.current
+    val context = LocalContext.current
+    var pinInput by remember { mutableStateOf("") }
+    var newTitle by remember { mutableStateOf("") }
+    var newContent by remember { mutableStateOf("") }
+    var showWipeConfirm by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (!isUnlocked) {
+            Surface(
+                color = c.surface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, c.border, RoundedCornerShape(16.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.Lock, null, tint = c.accent)
+                        Text(
+                            if (isConfigured) "Private Space Locked" else "Create Encrypted Private Space",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = c.textPrimary
+                        )
+                    }
+                    Text(
+                        "Secrets, prompts, and keys inside Private Space are encrypted with AES-256-GCM + PBKDF2-SHA256.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textMuted
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { pinInput = it },
+                        label = { Text(if (isConfigured) "Enter Vault PIN" else "Choose PIN (4+ chars)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val pin = pinInput
+                                pinInput = ""
+                                if (isConfigured) onUnlockVault(pin) else onCreateVault(pin)
+                            },
+                            enabled = pinInput.length >= 4
+                        ) {
+                            Icon(Icons.Outlined.LockOpen, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isConfigured) "Unlock Vault" else "Create & Unlock")
+                        }
+                        if (isConfigured) {
+                            OutlinedButton(onClick = { showWipeConfirm = true }) {
+                                Text("Reset / Wipe", color = c.danger)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.Security, null, tint = c.success, modifier = Modifier.size(18.dp))
+                    Text("Unlocked (${entries.size} secrets)", fontWeight = FontWeight.Bold, color = c.textPrimary)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onLockVault) { Text("Lock") }
+                    TextButton(onClick = { showWipeConfirm = true }) { Text("Wipe", color = c.danger) }
+                }
+            }
+
+            OutlinedTextField(
+                value = newTitle,
+                onValueChange = { newTitle = it },
+                label = { Text("Secret Title (e.g. Prompt / Key / Note)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = newContent,
+                onValueChange = { newContent = it },
+                label = { Text("Encrypted Content") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = {
+                    onSaveEntry(newTitle, newContent, "Secret")
+                    newTitle = ""
+                    newContent = ""
+                },
+                enabled = newContent.isNotBlank()
+            ) {
+                Text("Save to Private Space")
+            }
+
+            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(entries, key = { it.id }) { item ->
+                    Surface(
+                        color = c.surface,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(item.title, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                            Text(item.content, style = MaterialTheme.typography.bodySmall, color = c.textSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText(item.title, item.content))
+                                    Toast.makeText(context, "Copied secret", Toast.LENGTH_SHORT).show()
+                                }) { Text("Copy") }
+                                TextButton(onClick = { onSendToChat(item) }) { Text("Send to Chat") }
+                                TextButton(onClick = { onDeleteEntry(item.id) }) { Text("Delete", color = c.danger) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showWipeConfirm) {
+        AlertDialog(
+            onDismissRequest = { showWipeConfirm = false },
+            title = { Text("Wipe Private Space?") },
+            text = { Text("All encrypted vault entries will be permanently deleted.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onWipeVault()
+                        showWipeConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = c.danger)
+                ) { Text("Wipe Vault") }
+            },
+            dismissButton = { TextButton(onClick = { showWipeConfirm = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun GitHubTab(
+    savedToken: String,
+    inspectedRepo: GitHubRepoInfo?,
+    userRepos: List<GitHubRepoInfo>,
+    isBusy: Boolean,
+    onSaveToken: (String) -> Unit,
+    onInspectRepo: (String) -> Unit,
+    onCloneRepo: (String, String?) -> Unit,
+    onLoadMyRepos: () -> Unit
+) {
+    val c = LocalPocketColors.current
+    var repoInput by remember { mutableStateOf("") }
+    var tokenInput by remember(savedToken) { mutableStateOf(savedToken) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Text("GitHub Repo Browser & Cloner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = c.textPrimary)
+            Text(
+                "Inspect repos and extract source archives straight into your Workspace Projects folder (works without external git).",
+                style = MaterialTheme.typography.bodySmall,
+                color = c.textMuted
+            )
+        }
+
+        item {
+            OutlinedTextField(
+                value = repoInput,
+                onValueChange = { repoInput = it },
+                label = { Text("owner/repo or https://github.com/...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onInspectRepo(repoInput) }, enabled = repoInput.isNotBlank() && !isBusy) {
+                    Icon(Icons.Outlined.Code, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Inspect")
+                }
+                OutlinedButton(onClick = { onCloneRepo(repoInput, null) }, enabled = repoInput.isNotBlank() && !isBusy) {
+                    Icon(Icons.Outlined.CloudDownload, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Clone into Workspace")
+                }
+            }
+        }
+
+        if (isBusy) {
+            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        }
+
+        inspectedRepo?.let { info ->
+            item {
+                Surface(
+                    color = c.surface,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, c.border, RoundedCornerShape(14.dp))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(info.fullName, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                        info.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.textSecondary) }
+                        Text(
+                            "★ ${info.stars} • ${info.language ?: "Mixed"} • branch: ${info.defaultBranch}${if (info.isPrivate) " • Private" else ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.accent
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Button(onClick = { onCloneRepo(info.fullName, info.defaultBranch) }, enabled = !isBusy) {
+                            Text("Download Archive into Files/Projects")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = tokenInput,
+                onValueChange = { tokenInput = it },
+                label = { Text("GitHub Personal Access Token (Optional)") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onSaveToken(tokenInput) }) { Text("Save Token") }
+                OutlinedButton(onClick = onLoadMyRepos, enabled = savedToken.isNotBlank() && !isBusy) { Text("Load My Repos") }
+            }
+        }
+
+        items(userRepos, key = { it.fullName }) { repo ->
+            Surface(
+                color = c.surface,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                    .clickable {
+                        repoInput = repo.fullName
+                        onInspectRepo(repo.fullName)
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(repo.fullName, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                        Text(repo.language ?: "Repo", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                    }
+                    TextButton(onClick = { onCloneRepo(repo.fullName, repo.defaultBranch) }, enabled = !isBusy) {
+                        Text("Clone")
+                    }
+                }
+            }
+        }
+    }
 }

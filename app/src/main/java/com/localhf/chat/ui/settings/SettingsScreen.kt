@@ -1,5 +1,6 @@
 package com.localhf.chat.ui.settings
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,6 +39,8 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -52,6 +56,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -73,12 +78,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.BuildConfig
+import com.localhf.chat.data.debug.CheckSeverity
+import com.localhf.chat.data.debug.TroubleshootReport
+import com.localhf.chat.data.device.DeviceAccessMode
+import com.localhf.chat.data.device.RootShell
+import com.localhf.chat.data.device.ShizukuShell
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.data.local.TtsEngine
@@ -104,8 +116,9 @@ private enum class SettingsPage(val title: String) {
     HUGGINGFACE("Hugging Face Hub"),
     VOICE("Voice & Hands-Free TTS"),
     INFERENCE("Inference & System Prompt"),
+    DEVICE_ACCESS("Device Access (Root & Shizuku)"),
     UPDATES("Updates & Changelog"),
-    DIAGNOSTICS("Device & Data")
+    DIAGNOSTICS("Troubleshoot & Device")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,6 +138,13 @@ fun SettingsScreen(
     val geminiLoading by viewModel.geminiLoading.collectAsStateWithLifecycle()
     val geminiFeedback by viewModel.geminiFeedback.collectAsStateWithLifecycle()
     val showGeminiWizard by viewModel.showGeminiWizard.collectAsStateWithLifecycle()
+    val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
+    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
+    val troubleshootReport by viewModel.troubleshootReport.collectAsStateWithLifecycle()
+    val isDiagnosticsRunning by viewModel.isDiagnosticsRunning.collectAsStateWithLifecycle()
+    val lastCrashLog by viewModel.lastCrashLog.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
 
     val pColors = LocalPocketColors.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -265,9 +285,21 @@ fun SettingsScreen(
                                 SettingsRowItem(
                                     icon = Icons.Default.Tune,
                                     tint = pColors.success,
-                                    title = "Inference & System Prompt",
-                                    value = "T=${String.format(Locale.US, "%.1f", settings.temperature)} • ${settings.contextSize}",
+                                    title = "Inference & Raw Mode",
+                                    value = if (settings.rawPromptMode) "Raw • T=${String.format(Locale.US, "%.1f", settings.temperature)}"
+                                    else "T=${String.format(Locale.US, "%.1f", settings.temperature)} • ${settings.contextSize}",
                                     onClick = { currentPage = SettingsPage.INFERENCE }
+                                ),
+                                SettingsRowItem(
+                                    icon = Icons.Default.Security,
+                                    tint = pColors.warning,
+                                    title = "Device Access (Root & Shizuku)",
+                                    value = DeviceAccessMode.fromKey(settings.deviceAccessMode).label,
+                                    valueColor = if (settings.deviceAccessMode != "SANDBOX") pColors.warning else null,
+                                    onClick = {
+                                        viewModel.refreshShizukuStatus()
+                                        currentPage = SettingsPage.DEVICE_ACCESS
+                                    }
                                 )
                             ),
                             listOf(
@@ -282,9 +314,13 @@ fun SettingsScreen(
                                 SettingsRowItem(
                                     icon = Icons.Default.Memory,
                                     tint = pColors.textSecondary,
-                                    title = "Device & Data",
-                                    value = "${HfModelUtils.formatBytes(viewModel.freeStorageBytes)} free",
-                                    onClick = { currentPage = SettingsPage.DIAGNOSTICS }
+                                    title = "Troubleshoot & Data",
+                                    value = if (lastCrashLog != null) "Crash log present" else "${HfModelUtils.formatBytes(viewModel.freeStorageBytes)} free",
+                                    valueColor = if (lastCrashLog != null) pColors.warning else null,
+                                    onClick = {
+                                        viewModel.runTroubleshootDiagnostics()
+                                        currentPage = SettingsPage.DIAGNOSTICS
+                                    }
                                 )
                             )
                         )
@@ -319,6 +355,21 @@ fun SettingsScreen(
                                 onValueChange = viewModel::setChatFontScale,
                                 valueRange = 0.85f..1.30f
                             )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Floating Theme Quick Panel", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Show 1-tap theme switcher pill inside Chat", style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
+                                }
+                                Switch(
+                                    checked = settings.themeQuickPanelEnabled,
+                                    onCheckedChange = viewModel::setThemeQuickPanelEnabled
+                                )
+                            }
                         }
                     }
                 }
@@ -335,6 +386,7 @@ fun SettingsScreen(
                     onSwitchProvider = viewModel::switchProvider,
                     onToggleAgentMode = viewModel::setAgentModeEnabled,
                     onToggleAutoSafeTools = viewModel::setAutoApproveSafeTools,
+                    onToggleAgentWebFetch = viewModel::setAgentWebFetchEnabled,
                     onSaveCodex = viewModel::saveCodexAndFetchModels,
                     onSaveClaude = viewModel::saveClaudeAndFetchModels,
                     onSaveOpenCode = viewModel::saveOpenCodeAndFetchModels
@@ -454,11 +506,27 @@ fun SettingsScreen(
                         viewModel.resetSystemPrompt()
                         scope.launch { snackbarHostState.showSnackbar("Reset to default prompt") }
                     },
+                    onToggleRawPromptMode = viewModel::setRawPromptMode,
                     onTemp = viewModel::setTemperature,
                     onTopP = viewModel::setTopP,
                     onMaxTokens = viewModel::setMaxTokens,
                     onContextSize = viewModel::setContextSize,
                     onThreads = viewModel::setThreads
+                )
+            }
+
+            SettingsPage.DEVICE_ACCESS -> {
+                DeviceAccessSubPage(
+                    modifier = modifier,
+                    settings = settings,
+                    shizukuStatus = shizukuStatus,
+                    rootStatus = rootStatus,
+                    onSelectMode = viewModel::setDeviceAccessMode,
+                    onGrantShizuku = viewModel::requestShizukuPermission,
+                    onOpenShizuku = viewModel::openShizukuApp,
+                    onRefreshShizuku = viewModel::refreshShizukuStatus,
+                    onTestRoot = viewModel::testRootAccess,
+                    onToggleAgentDeviceShell = viewModel::setAgentDeviceShellEnabled
                 )
             }
 
@@ -512,6 +580,8 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChangelogItem("v1.0.9", "Open-Weight / Uncensored GGUF Hub section + Raw Prompt Mode, opt-in Shizuku & Root (su) Device Access + Workspace shell switcher, PIN-locked AES-256-GCM Private Space vault, GitHub Repo Inspector & Cloner, Crash Handler (:crash process), Troubleshoot Diagnostics, Web Fetch tool, Incoming Share Intent receiver, Conversation Fork/Edit/Export (.md/.json), Live Token Context HUD, Find-in-Chat, Step Group Pills, and Floating Theme Quick Panel.")
+                            ChangelogItem("v1.0.8", "Restored PocketHF classic offline GGUF experience with multi-provider engines and Linux workspace.")
                             ChangelogItem("v1.0.7", "Instant Local <-> Cloud engine switcher, step-by-step Gemini Wizard (Text -> Image -> Voice), Multi-Agent Harnesses (Codex, Claude, DeepSeek/OpenCode + Tool Approvals), Built-in Linux Terminal & Workspace Files (GitHub/HF rootfs download), Jarvis Mode + Quick Settings Tile, User Profile & Global Context, Prompt Enhance, Notes, Agent Memory, and Custom Slash Commands.")
                             ChangelogItem("v1.0.6", "AntiGem-inspired UI overhaul: Live Theme Gallery (6 themes + Auto/Light/Dark), grouped Settings rows, floating composer pill with Slash Commands (/), collapsible <think> blocks, syntax-highlighted code, Jump-to-Top/Bottom button, and Hands-Free Voice Call mode.")
                             ChangelogItem("v1.0.5", "Removed all hardcoded Gemini model defaults; all cloud text/image/TTS models load dynamically from your API key, with built-in Offline Android TTS as default.")
@@ -529,8 +599,72 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("System Troubleshoot", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = viewModel::runTroubleshootDiagnostics, enabled = !isDiagnosticsRunning) {
+                                        Text(if (isDiagnosticsRunning) "Checking…" else "Re-run")
+                                    }
+                                    troubleshootReport?.let { rep ->
+                                        IconButton(onClick = {
+                                            val share = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, "PocketHF Diagnostics")
+                                                putExtra(Intent.EXTRA_TEXT, rep.shareableText)
+                                            }
+                                            context.startActivity(Intent.createChooser(share, "Share Diagnostics"))
+                                        }) {
+                                            Icon(Icons.Default.Share, contentDescription = "Share diagnostics")
+                                        }
+                                    }
+                                }
+                            }
+                            if (isDiagnosticsRunning) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            troubleshootReport?.checks?.forEach { chk ->
+                                val badgeColor = when (chk.severity) {
+                                    CheckSeverity.OK -> pColors.success
+                                    CheckSeverity.INFO -> pColors.info
+                                    CheckSeverity.WARN -> pColors.warning
+                                    CheckSeverity.ERROR -> pColors.danger
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("[${chk.severity}] ${chk.title}", style = MaterialTheme.typography.labelLarge, color = badgeColor, fontWeight = FontWeight.SemiBold)
+                                    Text(chk.summary, style = MaterialTheme.typography.bodySmall, color = pColors.textPrimary)
+                                    if (chk.advice.isNotBlank()) {
+                                        Text("Fix: ${chk.advice}", style = MaterialTheme.typography.labelSmall, color = pColors.textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!lastCrashLog.isNullOrBlank()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Last Uncaught Crash Log", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = pColors.warning)
+                                SelectionContainer {
+                                    Text(
+                                        lastCrashLog.orEmpty().take(2500),
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = pColors.textSecondary
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = viewModel::clearLastCrashLog) { Text("Clear Log") }
+                                }
+                            }
+                        }
+                    }
+
+                    Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Hardware & Engine", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Hardware & Native Engine", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
                             Text("Total RAM: ${HfModelUtils.formatBytes(viewModel.totalRamBytes)}", style = MaterialTheme.typography.bodySmall)
                             Text("Free Storage: ${HfModelUtils.formatBytes(viewModel.freeStorageBytes)}", style = MaterialTheme.typography.bodySmall)
@@ -620,6 +754,7 @@ private fun ProvidersAndHarnessesSubPage(
     onSwitchProvider: (AiProvider) -> Unit,
     onToggleAgentMode: (Boolean) -> Unit,
     onToggleAutoSafeTools: (Boolean) -> Unit,
+    onToggleAgentWebFetch: (Boolean) -> Unit,
     onSaveCodex: (String, String, String) -> Unit,
     onSaveClaude: (String, String, String) -> Unit,
     onSaveOpenCode: (String, String, String) -> Unit
@@ -681,6 +816,17 @@ private fun ProvidersAndHarnessesSubPage(
                         Text("Writes & shell commands always ask permission", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
                     }
                     Switch(checked = settings.autoApproveSafeTools, onCheckedChange = onToggleAutoSafeTools)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Allow Web Fetch tool (`fetch_url`)", style = MaterialTheme.typography.bodyMedium)
+                        Text("Lets agent fetch web pages cleanly with confirmation", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
+                    }
+                    Switch(checked = settings.agentWebFetchEnabled, onCheckedChange = onToggleAgentWebFetch)
                 }
             }
         }
@@ -1183,6 +1329,7 @@ private fun InferenceSettingsSubPage(
     settings: AppSettings,
     onSaveSystemPrompt: (String) -> Unit,
     onResetSystemPrompt: () -> Unit,
+    onToggleRawPromptMode: (Boolean) -> Unit,
     onTemp: (Float) -> Unit,
     onTopP: (Float) -> Unit,
     onMaxTokens: (Int) -> Unit,
@@ -1198,6 +1345,26 @@ private fun InferenceSettingsSubPage(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Raw Prompt Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Bypass PocketHF's default persona wrapper, bio, and memories — ideal for Open-Weight / Abliterated / Uncensored GGUF models.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = pColors.textSecondary
+                        )
+                    }
+                    Switch(checked = settings.rawPromptMode, onCheckedChange = onToggleRawPromptMode)
+                }
+            }
+        }
+
         Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("System Prompt", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1249,6 +1416,101 @@ private fun InferenceSettingsSubPage(
                     valueRange = 0f..8f,
                     steps = 7
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DeviceAccessSubPage(
+    modifier: Modifier,
+    settings: AppSettings,
+    shizukuStatus: ShizukuShell.Status,
+    rootStatus: RootShell.Status,
+    onSelectMode: (DeviceAccessMode) -> Unit,
+    onGrantShizuku: () -> Unit,
+    onOpenShizuku: () -> Unit,
+    onRefreshShizuku: () -> Unit,
+    onTestRoot: () -> Unit,
+    onToggleAgentDeviceShell: (Boolean) -> Unit
+) {
+    val pColors = LocalPocketColors.current
+    val activeMode = DeviceAccessMode.fromKey(settings.deviceAccessMode)
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Privileged Shell Target", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Choose how Workspace Terminal & opted-in Agent commands access this device. Disabled by default (Workspace Sandbox).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = pColors.textSecondary
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DeviceAccessMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = activeMode == mode,
+                            onClick = { onSelectMode(mode) },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Allow Agent `device_shell` tool", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Always prompts per command before executing via Shizuku/Root", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
+                    }
+                    Switch(checked = settings.agentDeviceShellEnabled, onCheckedChange = onToggleAgentDeviceShell)
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Shizuku", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    when {
+                        shizukuStatus.ready -> "Connected & granted (${shizukuStatus.userLabel}, API v${shizukuStatus.version})"
+                        shizukuStatus.running -> "Shizuku service running — permission not yet granted"
+                        shizukuStatus.installed -> "Shizuku installed, service not running"
+                        else -> "Shizuku app not installed"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (shizukuStatus.ready) pColors.success else pColors.textSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (shizukuStatus.running && !shizukuStatus.granted) {
+                        Button(onClick = onGrantShizuku) { Text("Grant Permission") }
+                    }
+                    OutlinedButton(onClick = onOpenShizuku) {
+                        Text(if (shizukuStatus.installed) "Open Shizuku" else "Download Shizuku")
+                    }
+                    OutlinedButton(onClick = onRefreshShizuku) { Text("Refresh") }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Root (`su`)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Status: ${rootStatus.check.name}" + (rootStatus.detail?.let { " — $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (rootStatus.check == RootShell.CheckState.GRANTED) pColors.success else pColors.textSecondary
+                )
+                Button(onClick = onTestRoot, enabled = rootStatus.check != RootShell.CheckState.CHECKING) {
+                    Text(if (rootStatus.check == RootShell.CheckState.CHECKING) "Testing su…" else "Test Root Access (su)")
+                }
             }
         }
     }

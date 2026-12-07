@@ -1,29 +1,41 @@
 package com.localhf.chat.ui.navigation
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,9 +43,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,7 +59,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.localhf.chat.BuildConfig
+import com.localhf.chat.data.files.IncomingShare
 import com.localhf.chat.data.model.HfModelUtils
+import com.localhf.chat.ui.theme.BuiltInPocketThemes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.localhf.chat.ui.chat.ChatScreen
 import com.localhf.chat.ui.chat.ChatViewModel
 import com.localhf.chat.ui.models.ModelsScreen
@@ -79,9 +99,13 @@ fun PocketHfAppUi(
     val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
     val updateBanner by updateViewModel.statusBanner.collectAsStateWithLifecycle()
     val appSettings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val pendingShare by IncomingShare.pending.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showProfileDialog by remember { mutableStateOf(false) }
     var openJarvisInChat by remember { mutableStateOf(false) }
+    var themeQuickExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(launchJarvisRequested) {
         if (launchJarvisRequested) {
@@ -132,53 +156,165 @@ fun PocketHfAppUi(
             }
         }
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = TabRoute.Chat.route,
-            modifier = Modifier.padding(innerPadding)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
         ) {
-            composable(TabRoute.Chat.route) {
-                ChatScreen(
-                    viewModel = chatViewModel,
-                    onNavigateToModels = { navigateToTab(TabRoute.Models.route) },
-                    onNavigateToWorkspace = { navigateToTab(TabRoute.Workspace.route) },
-                    onNavigateToSettings = { navigateToTab(TabRoute.Settings.route) },
-                    onOpenProfile = { showProfileDialog = true },
-                    launchJarvisRequested = openJarvisInChat,
-                    onConsumeLaunchJarvis = { openJarvisInChat = false }
-                )
+            NavHost(
+                navController = navController,
+                startDestination = TabRoute.Chat.route,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                composable(TabRoute.Chat.route) {
+                    ChatScreen(
+                        viewModel = chatViewModel,
+                        onNavigateToModels = { navigateToTab(TabRoute.Models.route) },
+                        onNavigateToWorkspace = { navigateToTab(TabRoute.Workspace.route) },
+                        onNavigateToSettings = { navigateToTab(TabRoute.Settings.route) },
+                        onOpenProfile = { showProfileDialog = true },
+                        launchJarvisRequested = openJarvisInChat,
+                        onConsumeLaunchJarvis = { openJarvisInChat = false }
+                    )
+                }
+                composable(TabRoute.Models.route) {
+                    ModelsScreen(
+                        viewModel = modelsViewModel,
+                        onModelLoadedNavigateToChat = { navigateToTab(TabRoute.Chat.route) }
+                    )
+                }
+                composable(TabRoute.Workspace.route) {
+                    WorkspaceScreen(
+                        workspaceViewModel = workspaceViewModel,
+                        settingsViewModel = settingsViewModel,
+                        onAttachFileToChat = { name, path ->
+                            chatViewModel.attachWorkspaceFilePath(name, path)
+                            navigateToTab(TabRoute.Chat.route)
+                        },
+                        onSendNoteToChat = { text ->
+                            chatViewModel.updateInput(text)
+                            navigateToTab(TabRoute.Chat.route)
+                        }
+                    )
+                }
+                composable(TabRoute.Settings.route) {
+                    SettingsScreen(
+                        viewModel = settingsViewModel,
+                        updateViewModel = updateViewModel,
+                        onOpenJarvis = {
+                            openJarvisInChat = true
+                            navigateToTab(TabRoute.Chat.route)
+                        }
+                    )
+                }
             }
-            composable(TabRoute.Models.route) {
-                ModelsScreen(
-                    viewModel = modelsViewModel,
-                    onModelLoadedNavigateToChat = { navigateToTab(TabRoute.Chat.route) }
-                )
-            }
-            composable(TabRoute.Workspace.route) {
-                WorkspaceScreen(
-                    workspaceViewModel = workspaceViewModel,
-                    settingsViewModel = settingsViewModel,
-                    onAttachFileToChat = { name, path ->
-                        chatViewModel.attachWorkspaceFilePath(name, path)
-                        navigateToTab(TabRoute.Chat.route)
-                    },
-                    onSendNoteToChat = { text ->
-                        chatViewModel.updateInput(text)
-                        navigateToTab(TabRoute.Chat.route)
+
+            if (appSettings.themeQuickPanelEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 6.dp,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = 76.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { themeQuickExpanded = !themeQuickExpanded },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.Palette, contentDescription = "Theme Quick Panel", modifier = Modifier.size(16.dp))
+                        }
+                        if (themeQuickExpanded) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val next = if (appSettings.themeMode == "DARK") "LIGHT" else "DARK"
+                                    settingsViewModel.setThemeMode(next)
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    if (appSettings.themeMode == "DARK") Icons.Default.LightMode else Icons.Default.DarkMode,
+                                    contentDescription = "Toggle Light/Dark",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            val isDarkNow = appSettings.themeMode != "LIGHT"
+                            val pool = BuiltInPocketThemes.all.filter { it.dark == isDarkNow }
+                            val currentId = if (isDarkNow) appSettings.darkThemeId else appSettings.lightThemeId
+                            TextButton(
+                                onClick = {
+                                    val idx = pool.indexOfFirst { it.id == currentId }
+                                    val next = pool[(idx + 1) % pool.size]
+                                    settingsViewModel.selectTheme(next.id, isDarkNow)
+                                }
+                            ) {
+                                Text("Next Theme", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
-                )
-            }
-            composable(TabRoute.Settings.route) {
-                SettingsScreen(
-                    viewModel = settingsViewModel,
-                    updateViewModel = updateViewModel,
-                    onOpenJarvis = {
-                        openJarvisInChat = true
-                        navigateToTab(TabRoute.Chat.route)
-                    }
-                )
+                }
             }
         }
+    }
+
+    pendingShare?.let { item ->
+        AlertDialog(
+            onDismissRequest = { IncomingShare.clear() },
+            title = { Text("Open in PocketHF", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${item.displayName} (${item.mimeType})", style = MaterialTheme.typography.bodyMedium)
+                    item.sharedText?.take(200)?.let { preview ->
+                        Text(preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (item.uri != null && item.isGguf) {
+                        Button(onClick = {
+                            modelsViewModel.importLocalModel(item.uri)
+                            IncomingShare.clear()
+                            navigateToTab(TabRoute.Models.route)
+                        }) { Text("Import .gguf") }
+                    } else {
+                        Button(onClick = {
+                            scope.launch {
+                                val textContent = item.sharedText ?: item.uri?.let { u ->
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { context.contentResolver.openInputStream(u)?.bufferedReader()?.readText()?.take(16_000) }.getOrNull()
+                                    }
+                                }.orEmpty()
+                                if (textContent.isNotBlank()) {
+                                    chatViewModel.updateInput(textContent)
+                                }
+                                IncomingShare.clear()
+                                navigateToTab(TabRoute.Chat.route)
+                            }
+                        }) { Text("Send to Chat") }
+                    }
+                    if (!item.sharedText.isNullOrBlank()) {
+                        OutlinedButton(onClick = {
+                            workspaceViewModel.createNewFile(
+                                item.displayName.ifBlank { "shared_${System.currentTimeMillis()}.txt" },
+                                item.sharedText
+                            )
+                            IncomingShare.clear()
+                            navigateToTab(TabRoute.Workspace.route)
+                        }) { Text("Save File") }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { IncomingShare.clear() }) { Text("Dismiss") }
+            }
+        )
     }
 
     if (showProfileDialog) {

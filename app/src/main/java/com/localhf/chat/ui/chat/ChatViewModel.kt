@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
 import com.localhf.chat.data.agent.PendingToolApproval
+import com.localhf.chat.data.export.ChatExporter
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.data.local.ConversationEntity
@@ -253,17 +254,51 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun exportConversationMarkdown(): String {
         val convId = _currentConversationId.value ?: return ""
+        val conv = conversations.value.firstOrNull { it.id == convId }
         val msgs = repository.getMessagesSnapshot(convId)
-        return buildString {
-            appendLine("# PocketHF Chat Export")
-            appendLine()
-            msgs.forEach { m ->
-                val who = if (m.role == "user") "User" else (m.modelName ?: "Assistant")
-                appendLine("### $who")
-                appendLine(m.content)
-                appendLine()
+        return ChatExporter.toMarkdown(conv, msgs).trim()
+    }
+
+    suspend fun exportConversationJson(): String {
+        val convId = _currentConversationId.value ?: return "{}"
+        val conv = conversations.value.firstOrNull { it.id == convId }
+        val msgs = repository.getMessagesSnapshot(convId)
+        return ChatExporter.toJson(conv, msgs)
+    }
+
+    fun forkConversation(upToMessageId: Long? = null) {
+        if (generationJob?.isActive == true) return
+        val convId = _currentConversationId.value ?: return
+        viewModelScope.launch {
+            val newId = repository.forkConversation(convId, upToMessageId)
+            _currentConversationId.value = newId
+        }
+    }
+
+    fun editUserMessageAndResend(messageId: Long, newContent: String) {
+        if (generationJob?.isActive == true) return
+        val convId = _currentConversationId.value ?: return
+        generationJob = viewModelScope.launch {
+            try {
+                repository.editUserMessageAndResend(convId, messageId, newContent)
+            } catch (_: CancellationException) {
+            } catch (q: GeminiAllKeysExhaustedException) {
+                _quotaExhaustedPrompt.value = q.message
+            } catch (t: Throwable) {
+                _errorMessage.value = t.message ?: "Failed to resend edited message"
             }
-        }.trim()
+        }
+    }
+
+    fun toggleRawPromptMode() {
+        viewModelScope.launch {
+            settingsStore.setRawPromptMode(!settings.value.rawPromptMode)
+        }
+    }
+
+    fun applyTemplate(content: String) {
+        val cur = _inputText.value
+        _inputText.value = if (cur.isBlank()) content else "$content$cur"
     }
 
     fun sendMessage(overridePrompt: String? = null) {

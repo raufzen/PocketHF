@@ -38,6 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,6 +93,7 @@ fun ModelsScreen(
     val isLoadingFiles by viewModel.isLoadingFiles.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
+    val catalogSection by viewModel.selectedCatalogSection.collectAsStateWithLifecycle()
 
     val pColors = LocalPocketColors.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -216,26 +218,78 @@ fun ModelsScreen(
                 }
             }
 
-            // Curated starter models
+            // Model Catalog Section Switcher (Starter vs Open/Uncensored vs All)
             item {
-                SectionHeader("Recommended Starter Models (Free & Offline)")
-            }
-            items(viewModel.starterModels, key = { "starter_${it.id}" }) { starter ->
-                val downloaded = localMap[starter.id]
-                val downloadTask = downloads[starter.id]
-                StarterModelCard(
-                    model = starter,
-                    isDownloaded = downloaded != null,
-                    isDownloading = downloadTask?.status == DownloadStatus.DOWNLOADING ||
-                        downloadTask?.status == DownloadStatus.QUEUED,
-                    onDownload = { viewModel.downloadStarterModel(starter) },
-                    onLoad = {
-                        downloaded?.let {
-                            viewModel.loadModel(it)
-                            onModelLoadedNavigateToChat()
-                        }
+                SectionHeader("Curated Offline GGUF Catalog")
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(ModelsViewModel.CatalogSection.entries) { section ->
+                        FilterChip(
+                            selected = catalogSection == section,
+                            onClick = { viewModel.selectCatalogSection(section) },
+                            label = { Text(section.label) }
+                        )
                     }
-                )
+                }
+            }
+
+            if (catalogSection == ModelsViewModel.CatalogSection.STARTER || catalogSection == ModelsViewModel.CatalogSection.ALL) {
+                item {
+                    SectionHeader("Recommended Starter Models (Free & Offline)")
+                }
+                items(viewModel.starterModels, key = { "starter_${it.id}" }) { starter ->
+                    val downloaded = localMap[starter.id]
+                    val downloadTask = downloads[starter.id]
+                    StarterModelCard(
+                        model = starter,
+                        isDownloaded = downloaded != null,
+                        isDownloading = downloadTask?.status == DownloadStatus.DOWNLOADING ||
+                            downloadTask?.status == DownloadStatus.QUEUED,
+                        onDownload = { viewModel.downloadStarterModel(starter) },
+                        onLoad = {
+                            downloaded?.let {
+                                viewModel.loadModel(it)
+                                onModelLoadedNavigateToChat()
+                            }
+                        }
+                    )
+                }
+            }
+
+            if (catalogSection == ModelsViewModel.CatalogSection.OPEN_UNCENSORED || catalogSection == ModelsViewModel.CatalogSection.ALL) {
+                item {
+                    Spacer(Modifier.height(4.dp))
+                    SectionHeader("Open-Weight / Uncensored GGUFs (Developer & Research)")
+                    Spacer(Modifier.height(4.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Separate section for abliterated & open-weight GGUFs without baked-in refusal wrappers. Pair with Inference Settings → Raw Prompt Mode for zero system-prompt interference.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                items(viewModel.openUncensoredModels, key = { "open_${it.id}" }) { openModel ->
+                    val downloaded = localMap[openModel.id]
+                    val downloadTask = downloads[openModel.id]
+                    StarterModelCard(
+                        model = openModel,
+                        isDownloaded = downloaded != null,
+                        isDownloading = downloadTask?.status == DownloadStatus.DOWNLOADING ||
+                            downloadTask?.status == DownloadStatus.QUEUED,
+                        onDownload = { viewModel.downloadStarterModel(openModel) },
+                        onLoad = {
+                            downloaded?.let {
+                                viewModel.loadModel(it)
+                                onModelLoadedNavigateToChat()
+                            }
+                        }
+                    )
+                }
             }
 
             // Image Models & Low-End Device Notice
@@ -295,7 +349,11 @@ fun ModelsScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val quickTags = listOf("Qwen2.5", "Llama-3.2", "Gemma-2", "Phi-3.5", "DeepSeek-R1", "SmolLM2")
+                    val quickTags = if (catalogSection == ModelsViewModel.CatalogSection.OPEN_UNCENSORED) {
+                        listOf("abliterated", "dolphin", "josiefied", "uncensored", "nous-hermes", "Qwen2.5-Coder")
+                    } else {
+                        listOf("Qwen2.5", "Llama-3.2", "Gemma-2", "Phi-3.5", "DeepSeek-R1", "abliterated", "dolphin")
+                    }
                     items(quickTags) { tag ->
                         SuggestionChip(
                             onClick = {

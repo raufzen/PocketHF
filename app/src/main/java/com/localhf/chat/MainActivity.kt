@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.localhf.chat.data.files.IncomingShare
 import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.ui.navigation.PocketHfAppUi
 import com.localhf.chat.ui.theme.PocketHfTheme
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_LAUNCH_JARVIS, false) == true) {
             launchJarvisSignal.value = true
         }
+        IncomingShare.offerFromIntent(this, intent)
 
         val settingsStore = (application as PocketHfApp).settingsDataStore
 
@@ -80,6 +82,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_LAUNCH_JARVIS, false)) {
             launchJarvisSignal.value = true
         }
+        IncomingShare.offerFromIntent(this, intent)
     }
 
     private fun requestNotificationPermissionIfNeeded() {

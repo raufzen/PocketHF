@@ -40,7 +40,8 @@ data class StarterModel(
     val quantization: String,
     val minRamGb: Int,
     val badge: String,
-    val description: String
+    val description: String,
+    val isUncensored: Boolean = false
 ) {
     val downloadUrl: String
         get() = HfModelUtils.buildResolveUrl(repoId, fileName)
@@ -126,6 +127,61 @@ object HfModelUtils {
             minRamGb = 6,
             badge = "Pro Quality",
             description = "Google's 2B instruction-tuned model for rich, detailed answers (6GB+ RAM recommended)."
+        )
+    )
+
+    /**
+     * Separate catalog of open-weight / abliterated / Dolphin GGUF models without built-in refusal wrappers.
+     * Intended for local research, coding, creative writing, and red-team prompt evaluation.
+     */
+    val openUncensoredModels: List<StarterModel> = listOf(
+        StarterModel(
+            id = "bartowski/Qwen2.5-Coder-0.5B-Instruct-abliterated-GGUF::Qwen2.5-Coder-0.5B-Instruct-abliterated-Q4_K_M.gguf",
+            displayName = "Qwen 2.5 Coder 0.5B Abliterated",
+            repoId = "bartowski/Qwen2.5-Coder-0.5B-Instruct-abliterated-GGUF",
+            fileName = "Qwen2.5-Coder-0.5B-Instruct-abliterated-Q4_K_M.gguf",
+            sizeBytes = 397_808_416L,
+            quantization = "Q4_K_M",
+            minRamGb = 3,
+            badge = "Open • Tiny Coder",
+            description = "Ultra-compact abliterated Qwen 2.5 Coder variant for direct code & shell tasks.",
+            isUncensored = true
+        ),
+        StarterModel(
+            id = "mradermacher/Josiefied-Llama-3.2-1B-Instruct-abliterated-v1-GGUF::Josiefied-Llama-3.2-1B-Instruct-abliterated-v1.Q4_K_M.gguf",
+            displayName = "Josiefied Llama 3.2 1B Abliterated",
+            repoId = "mradermacher/Josiefied-Llama-3.2-1B-Instruct-abliterated-v1-GGUF",
+            fileName = "Josiefied-Llama-3.2-1B-Instruct-abliterated-v1.Q4_K_M.gguf",
+            sizeBytes = 807_695_072L,
+            quantization = "Q4_K_M",
+            minRamGb = 4,
+            badge = "Abliterated • 1B",
+            description = "Orthogonalized Llama 3.2 1B model tuned to follow raw developer prompts directly.",
+            isUncensored = true
+        ),
+        StarterModel(
+            id = "Goekdeniz-Guelmez/Josiefied-Qwen2.5-1.5B-Instruct-abliterated-v3-gguf::josiefied-qwen2.5-1.5b-instruct-abliterated-v3.Q4_K_M.gguf",
+            displayName = "Josiefied Qwen 2.5 1.5B Abliterated",
+            repoId = "Goekdeniz-Guelmez/Josiefied-Qwen2.5-1.5B-Instruct-abliterated-v3-gguf",
+            fileName = "josiefied-qwen2.5-1.5b-instruct-abliterated-v3.Q4_K_M.gguf",
+            sizeBytes = 986_050_240L,
+            quantization = "Q4_K_M",
+            minRamGb = 4,
+            badge = "Uncensored • Fast",
+            description = "Fast 1.5B Qwen abliterated release with zero artificial tone filtering.",
+            isUncensored = true
+        ),
+        StarterModel(
+            id = "bartowski/Dolphin3.0-Llama3.2-3B-GGUF::Dolphin3.0-Llama3.2-3B-Q4_K_M.gguf",
+            displayName = "Dolphin 3.0 Llama 3.2 3B",
+            repoId = "bartowski/Dolphin3.0-Llama3.2-3B-GGUF",
+            fileName = "Dolphin3.0-Llama3.2-3B-Q4_K_M.gguf",
+            sizeBytes = 2_019_382_400L,
+            quantization = "Q4_K_M",
+            minRamGb = 6,
+            badge = "Dolphin • Pro 3B",
+            description = "Cognitive Computations Dolphin 3.0 open model — obeys system/raw prompts without lecturing.",
+            isUncensored = true
         )
     )
 

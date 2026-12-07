@@ -8,10 +8,17 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
+import com.localhf.chat.crash.CrashHandler
+import com.localhf.chat.data.debug.TroubleshootManager
+import com.localhf.chat.data.debug.TroubleshootReport
+import com.localhf.chat.data.device.DeviceAccessMode
+import com.localhf.chat.data.device.RootShell
+import com.localhf.chat.data.device.ShizukuShell
 import com.localhf.chat.data.local.AgentMemoryItem
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.data.local.CustomSlashCommand
+import com.localhf.chat.data.local.PromptTemplate
 import com.localhf.chat.data.local.TtsEngine
 import com.localhf.chat.data.local.UserNoteItem
 import com.localhf.chat.data.remote.GeminiModelInfo
@@ -21,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,6 +60,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _nativeInfo = MutableStateFlow("Loading engine info…")
     val nativeInfo: StateFlow<String> = _nativeInfo.asStateFlow()
+
+    val shizukuStatus: StateFlow<ShizukuShell.Status> = ShizukuShell.status
+    val rootStatus: StateFlow<RootShell.Status> = RootShell.status
+
+    private val _troubleshootReport = MutableStateFlow<TroubleshootReport?>(null)
+    val troubleshootReport: StateFlow<TroubleshootReport?> = _troubleshootReport.asStateFlow()
+
+    private val _isDiagnosticsRunning = MutableStateFlow(false)
+    val isDiagnosticsRunning: StateFlow<Boolean> = _isDiagnosticsRunning.asStateFlow()
+
+    private val _lastCrashLog = MutableStateFlow<String?>(CrashHandler.readLastCrashReport(app))
+    val lastCrashLog: StateFlow<String?> = _lastCrashLog.asStateFlow()
 
     val totalRamBytes: Long by lazy {
         val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -128,6 +148,70 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setChatFontScale(scale: Float) = viewModelScope.launch { settingsStore.setChatFontScale(scale) }
     fun setAgentModeEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAgentModeEnabled(enabled) }
     fun setAutoApproveSafeTools(enabled: Boolean) = viewModelScope.launch { settingsStore.setAutoApproveSafeTools(enabled) }
+    fun setRawPromptMode(enabled: Boolean) = viewModelScope.launch { settingsStore.setRawPromptMode(enabled) }
+    fun setAgentWebFetchEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setAgentWebFetchEnabled(enabled) }
+    fun setThemeQuickPanelEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.setThemeQuickPanelEnabled(enabled) }
+    fun setDeviceAccessMode(mode: DeviceAccessMode) = viewModelScope.launch {
+        settingsStore.setDeviceAccessMode(mode.key)
+        _geminiFeedback.value = "Device Access mode: ${mode.label}"
+    }
+    fun setAgentDeviceShellEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsStore.setAgentDeviceShellEnabled(enabled)
+    }
+
+    fun refreshShizukuStatus() {
+        ShizukuShell.refresh()
+    }
+
+    fun requestShizukuPermission() {
+        val ok = ShizukuShell.requestPermission()
+        if (!ok) {
+            ShizukuShell.openShizukuApp(app)
+            _geminiFeedback.value = "Open & start Shizuku service first."
+        }
+    }
+
+    fun openShizukuApp() {
+        ShizukuShell.openShizukuApp(app)
+    }
+
+    fun testRootAccess() = viewModelScope.launch {
+        val state = RootShell.checkRootAccess()
+        _geminiFeedback.value = "Root check: ${state.name}"
+    }
+
+    fun runTroubleshootDiagnostics() = viewModelScope.launch {
+        _isDiagnosticsRunning.value = true
+        val currentSettings = settingsStore.settingsFlow.first()
+        val localCount = repository.localModels.first().size
+        _troubleshootReport.value = TroubleshootManager.runDiagnostics(
+            context = app,
+            settings = currentSettings,
+            modelsDir = app.downloadManager.modelsDir,
+            localModelCount = localCount,
+            linuxManager = app.linuxEnvironmentManager,
+            okHttpClient = app.huggingFaceApi.okHttpClient
+        )
+        _lastCrashLog.value = CrashHandler.readLastCrashReport(app)
+        _isDiagnosticsRunning.value = false
+    }
+
+    fun clearLastCrashLog() {
+        CrashHandler.clearLastCrashReport(app)
+        _lastCrashLog.value = null
+        _geminiFeedback.value = "Crash log cleared"
+    }
+
+    fun upsertPromptTemplate(title: String, content: String) = viewModelScope.launch {
+        if (title.isBlank() || content.isBlank()) return@launch
+        settingsStore.upsertPromptTemplate(
+            PromptTemplate(id = UUID.randomUUID().toString(), title = title.trim(), content = content)
+        )
+    }
+
+    fun removePromptTemplate(id: String) = viewModelScope.launch {
+        settingsStore.removePromptTemplate(id)
+    }
 
     fun clearAllChats() = viewModelScope.launch {
         repository.clearAllConversations()

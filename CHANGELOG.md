@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.0.9
+- **Separate Open / Uncensored GGUF Catalog + Raw Prompt Mode**: Added a dedicated **Open / Uncensored** model section in Hugging Face Models featuring verified abliterated & open-weight GGUFs (`Qwen 2.5 Coder 0.5B Abliterated`, `Josiefied Llama 3.2 1B Abliterated`, `Josiefied Qwen 2.5 1.5B Abliterated`, `Dolphin 3.0 Llama 3.2 3B`) plus a **Raw Prompt Mode** toggle in Inference Settings & Chat to bypass default persona system wrappers.
+- **Opt-In Root (`su`) & Shizuku (`dev.rikka.shizuku`) Support**: Added `DeviceAccess`, `ShizukuShell`, `RootShell`, and `DeviceShellService` with explicit **Settings → Device Access**, Workspace Terminal mode switching (`Sandbox` / `Shizuku` / `Root`), and permission-gated agent `device_shell` execution.
+- **AntiGem-Inspired Power Suite (10+ Upgrades)**:
+  1. **Encrypted Private Space Vault**: PIN-locked AES-256-GCM + PBKDF2-SHA256 vault inside Workspace for storing secrets, prompts, and keys.
+  2. **Isolated `:crash` Process Handler**: Captures uncaught exceptions, scrubs API keys/tokens, and opens a recovery screen with Copy/Share/Restart.
+  3. **Troubleshoot & Diagnostics Engine**: Live system health checks for RAM/storage, Hugging Face API reachability, AI keys, Linux rootfs, Shizuku/Root, and crash logs with shareable reports.
+  4. **GitHub Repo Browser & Cloner**: Inspect GitHub repos and clone/extract ZIP archives directly into Workspace without external git.
+  5. **Web Fetch Tool (`fetch_url`)**: Lets agents fetch & clean webpage content with explicit confirmation.
+  6. **Incoming Share & `.gguf` Intent Receiver**: Send snippets, code, or `.gguf` models from any Android app directly into PocketHF.
+  7. **Foldable Tool Step Group Pills**: Collapsible `Tool step • <tool>` cards inside assistant replies.
+  8. **Conversation Fork / Branching & User Prompt Edit & Resend**: Branch any chat or edit any prompt to regenerate cleanly from that turn.
+  9. **Markdown & JSON Exporter**: Share `.md` or copy `.json` transcripts right from Chat.
+  10. **Live Context Window Meter, Find-in-Chat, Prompt Templates Strip & Floating Theme Quick Panel**.
+
 ## v1.0.8
 - Restored pure **PocketHF (`com.localhf.chat`)** codebase and UI cleanly on `v1.0.7` architecture (Chat, Hugging Face GGUF Models, Workspace Terminal & Files, Settings, Theme Gallery, Gemini Wizard, Jarvis Voice Mode, and Offline `llama.cpp`).
 
