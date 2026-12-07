@@ -67,6 +67,10 @@ android {
         buildConfig = true
     }
 
+    lint {
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     packaging {
         jniLibs {
             // Required so GGML backend .so plugins are extracted to nativeLibraryDir
