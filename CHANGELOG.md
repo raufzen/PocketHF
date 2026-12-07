@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.4.0
+- **Bundled AntiGem Go Bridge (`libagy_bridge.so`)**: Compiles `antigem/antigem`'s `agy_ide_bridge` directly into PocketHF's native library directory (`arm64-v8a` & `x86_64`), running on `127.0.0.1:12345` to drive real **AntiGravity (`agy`) OAuth login**, **Claude Code OAuth**, **Codex**, and **OpenCode** installers/logins inside PocketHF.
+
 ## v1.3.2
 - **Fixed `CANNOT LINK EXECUTABLE ... libreadline.so.8: only found 18 bytes`**: Ported AntiGem's exact `readZipUnixModes` + `Os.symlink` (`S_IFLNK`) ZIP extraction and added automatic startup symlink repair (`repairBrokenRootfsSymlinks`) for already-extracted rootfs `.so` and binary symlinks (`libreadline.so.8 -> libreadline.so.8.2`, etc.).
 

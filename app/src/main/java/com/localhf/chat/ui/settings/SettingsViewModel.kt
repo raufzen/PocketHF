@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
 import com.localhf.chat.crash.CrashHandler
 import com.localhf.chat.data.automation.AndroidAutomation
+import com.localhf.chat.data.bridge.BridgeStatusInfo
 import com.localhf.chat.data.cli.CliAuthPrompt
 import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.debug.TroubleshootManager
@@ -173,6 +174,31 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val cliLog: StateFlow<String> = app.cliBridgeManager.cliLog
     val isCliBusy: StateFlow<Boolean> = app.cliBridgeManager.isBusy
     val pendingCliAuthPrompt: StateFlow<CliAuthPrompt?> = app.cliBridgeManager.pendingAuthPrompt
+    val bridgeStatus: StateFlow<BridgeStatusInfo> = app.antiGemBridgeManager.status
+
+    private val _bridgeAuthUrl = MutableStateFlow<String?>(null)
+    val bridgeAuthUrl: StateFlow<String?> = _bridgeAuthUrl.asStateFlow()
+
+    fun clearBridgeAuthUrl() {
+        _bridgeAuthUrl.value = null
+    }
+
+    fun restartAntiGemBridge() = app.antiGemBridgeManager.restartBridge()
+
+    fun startAntiGravityBridgeLogin() = viewModelScope.launch {
+        _geminiFeedback.value = "Starting AntiGravity OAuth via bridge…"
+        app.antiGemBridgeManager.startAntiGravityOAuth()
+            .onSuccess { url ->
+                if (url.startsWith("http")) {
+                    _bridgeAuthUrl.value = url
+                } else {
+                    _geminiFeedback.value = "AntiGravity bridge ready"
+                }
+            }
+            .onFailure { err ->
+                _geminiFeedback.value = err.message ?: "AntiGravity OAuth failed"
+            }
+    }
 
     private val _activeAppIcon = MutableStateFlow(AppIconManager.currentIcon(app))
     val activeAppIcon: StateFlow<AppLauncherIcon> = _activeAppIcon.asStateFlow()
@@ -186,8 +212,25 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun dismissCliAuthPrompt() = app.cliBridgeManager.dismissAuthPrompt()
 
     fun runCliLoginAction(tool: CliToolKind, args: String) = viewModelScope.launch {
-        val mode = DeviceAccessMode.fromKey(settingsStore.settingsFlow.first().deviceAccessMode)
-        app.cliBridgeManager.runCliTool(tool, args, mode)
+        when (tool) {
+            CliToolKind.AGY -> {
+                startAntiGravityBridgeLogin()
+            }
+            CliToolKind.CLAUDE -> {
+                app.antiGemBridgeManager.startClaudeOAuth()
+                    .onSuccess { url ->
+                        if (url.startsWith("http")) _bridgeAuthUrl.value = url
+                    }
+                    .onFailure {
+                        val mode = DeviceAccessMode.fromKey(settingsStore.settingsFlow.first().deviceAccessMode)
+                        app.cliBridgeManager.runCliTool(tool, args, mode)
+                    }
+            }
+            else -> {
+                val mode = DeviceAccessMode.fromKey(settingsStore.settingsFlow.first().deviceAccessMode)
+                app.cliBridgeManager.runCliTool(tool, args, mode)
+            }
+        }
     }
     fun setDeviceAccessMode(mode: DeviceAccessMode) = viewModelScope.launch {
         settingsStore.setDeviceAccessMode(mode.key)

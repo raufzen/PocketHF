@@ -4,6 +4,7 @@ import android.app.Application
 import com.localhf.chat.crash.CrashHandler
 import com.localhf.chat.data.agent.AgentToolExecutor
 import com.localhf.chat.data.auth.UserDashboardManager
+import com.localhf.chat.data.bridge.AntiGemBridgeManager
 import com.localhf.chat.data.cli.CliBridgeManager
 import com.localhf.chat.data.device.DeviceAccess
 import com.localhf.chat.data.download.ModelDownloadManager
@@ -54,6 +55,8 @@ class PocketHfApp : Application() {
         private set
     lateinit var cliBridgeManager: CliBridgeManager
         private set
+    lateinit var antiGemBridgeManager: AntiGemBridgeManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -80,6 +83,8 @@ class PocketHfApp : Application() {
         gitHubManager = GitHubManager(huggingFaceApi.okHttpClient)
         userDashboardManager = UserDashboardManager(this, huggingFaceApi.okHttpClient)
         cliBridgeManager = CliBridgeManager(linuxEnvironmentManager)
+        antiGemBridgeManager = AntiGemBridgeManager(this, linuxEnvironmentManager, huggingFaceApi.okHttpClient)
+        antiGemBridgeManager.ensureStarted()
         voiceManager = VoiceManager(
             context = this,
             okHttpClient = huggingFaceApi.okHttpClient,

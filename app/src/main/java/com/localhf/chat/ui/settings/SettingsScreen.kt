@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.BuildConfig
 import com.localhf.chat.data.automation.AndroidAutomation
+import com.localhf.chat.data.bridge.BridgeState
+import com.localhf.chat.data.bridge.BridgeStatusInfo
 import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.debug.CheckSeverity
 import com.localhf.chat.data.debug.TroubleshootReport
@@ -157,6 +159,19 @@ fun SettingsScreen(
     val isCliBusy by viewModel.isCliBusy.collectAsStateWithLifecycle()
     val pendingCliAuth by viewModel.pendingCliAuthPrompt.collectAsStateWithLifecycle()
     val activeAppIcon by viewModel.activeAppIcon.collectAsStateWithLifecycle()
+    val bridgeStatus by viewModel.bridgeStatus.collectAsStateWithLifecycle()
+    val bridgeAuthUrl by viewModel.bridgeAuthUrl.collectAsStateWithLifecycle()
+
+    LaunchedEffect(bridgeAuthUrl) {
+        bridgeAuthUrl?.let { url ->
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            viewModel.clearBridgeAuthUrl()
+        }
+    }
 
     val context = LocalContext.current
 
@@ -449,6 +464,8 @@ fun SettingsScreen(
                     openCodeModels = openCodeModels,
                     loading = geminiLoading || isCliBusy,
                     cliLog = cliLog,
+                    bridgeStatus = bridgeStatus,
+                    onRestartBridge = viewModel::restartAntiGemBridge,
                     onSwitchProvider = viewModel::switchProvider,
                     onToggleAgentMode = viewModel::setAgentModeEnabled,
                     onToggleAutoSafeTools = viewModel::setAutoApproveSafeTools,
@@ -657,6 +674,7 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChangelogItem("v1.4.0", "Bundled AntiGem's native Go Bridge (`libagy_bridge.so`) directly into PocketHF! Adds live AntiGravity (`agy`) Google OAuth login & accounts, plus native bridge-backed Codex, Claude Code, and OpenCode installs/logins alongside Local Offline GGUFs.")
                             ChangelogItem("v1.3.2", "Copied AntiGem's exact ZIP POSIX symlink (S_IFLNK) & Unix chmod extraction (`readZipUnixModes` + `Os.symlink`) and added automatic startup repair for existing rootfs `.so` symlinks (`libreadline.so.8` etc.) so `bash`, `curl`, `apt-get`, `codex`, `opencode`, `claude`, and `gh` link and run cleanly.")
                             ChangelogItem("v1.3.1", "Fixed SELinux `error=13 Permission denied` when executing Linux rootfs binaries (`bash`, `curl`, `node`, `npm`, `codex`, `opencode`, `claude`, `gh`) by setting `targetSdk = 28` (matching Termux & AntiGem) and auto-applying rootfs `chmod +x` & `SYMLINKS.txt` on startup.")
                             ChangelogItem("v1.3.0", "Real Linux-rootfs CLI auto-installers & device-code OAuth dialogs (Codex, OpenCode, Claude, GitHub gh), Custom App Launcher Logo Switcher (Classic, Liquid Glass, Terminal, Crimson), and redesigned Liquid Glass Update Screen.")
@@ -873,6 +891,8 @@ private fun ProvidersAndHarnessesSubPage(
     openCodeModels: List<RemoteModelOption>,
     loading: Boolean,
     cliLog: String,
+    bridgeStatus: BridgeStatusInfo,
+    onRestartBridge: () -> Unit,
     onSwitchProvider: (AiProvider) -> Unit,
     onToggleAgentMode: (Boolean) -> Unit,
     onToggleAutoSafeTools: (Boolean) -> Unit,
@@ -950,6 +970,29 @@ private fun ProvidersAndHarnessesSubPage(
                         Text("Lets agent fetch web pages cleanly with confirmation", style = MaterialTheme.typography.bodySmall, color = pColors.textMuted)
                     }
                     Switch(checked = settings.agentWebFetchEnabled, onCheckedChange = onToggleAgentWebFetch)
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("AntiGem Go Bridge (`libagy_bridge.so`)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${bridgeStatus.state.name} • ${bridgeStatus.message}" +
+                                if (bridgeStatus.agyAccountsSummary.isNotBlank()) " • Agy: ${bridgeStatus.agyAccountsSummary}" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (bridgeStatus.state == BridgeState.RUNNING) pColors.success else pColors.textSecondary
+                        )
+                    }
+                    OutlinedButton(onClick = onRestartBridge) {
+                        Text("Restart")
+                    }
                 }
             }
         }
