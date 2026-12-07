@@ -10,7 +10,10 @@ import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
 import com.localhf.chat.crash.CrashHandler
 import com.localhf.chat.data.automation.AndroidAutomation
+import com.localhf.chat.data.bridge.AntiGemBridgeManager
+import com.localhf.chat.data.bridge.BridgeOAuthResult
 import com.localhf.chat.data.bridge.BridgeStatusInfo
+import com.localhf.chat.data.bridge.OpenCodeOAuthOption
 import com.localhf.chat.data.cli.CliAuthPrompt
 import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.debug.TroubleshootManager
@@ -179,24 +182,68 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _bridgeAuthUrl = MutableStateFlow<String?>(null)
     val bridgeAuthUrl: StateFlow<String?> = _bridgeAuthUrl.asStateFlow()
 
+    private val _bridgeOAuthPrompt = MutableStateFlow<BridgeOAuthResult?>(null)
+    val bridgeOAuthPrompt: StateFlow<BridgeOAuthResult?> = _bridgeOAuthPrompt.asStateFlow()
+
+    private val _openCodeOAuthOptions = MutableStateFlow<List<OpenCodeOAuthOption>>(emptyList())
+    val openCodeOAuthOptions: StateFlow<List<OpenCodeOAuthOption>> = _openCodeOAuthOptions.asStateFlow()
+
     fun clearBridgeAuthUrl() {
         _bridgeAuthUrl.value = null
     }
 
+    fun dismissBridgeOAuthPrompt() {
+        _bridgeOAuthPrompt.value = null
+    }
+
+    fun dismissOpenCodeOAuthOptions() {
+        _openCodeOAuthOptions.value = emptyList()
+    }
+
     fun restartAntiGemBridge() = app.antiGemBridgeManager.restartBridge()
+
+    fun refreshBridgeStatuses() = viewModelScope.launch {
+        app.antiGemBridgeManager.refreshAllStatuses()
+    }
 
     fun startAntiGravityBridgeLogin() = viewModelScope.launch {
         _geminiFeedback.value = "Starting AntiGravity OAuth via bridge…"
         app.antiGemBridgeManager.startAntiGravityOAuth()
-            .onSuccess { url ->
-                if (url.startsWith("http")) {
-                    _bridgeAuthUrl.value = url
-                } else {
-                    _geminiFeedback.value = "AntiGravity bridge ready"
-                }
+            .onSuccess { res ->
+                _bridgeAuthUrl.value = res.url
+                _bridgeOAuthPrompt.value = res
+                _geminiFeedback.value = "Opened AntiGravity Google Sign-In in browser."
             }
             .onFailure { err ->
                 _geminiFeedback.value = err.message ?: "AntiGravity OAuth failed"
+            }
+    }
+
+    fun startOpenCodeOAuthOption(option: OpenCodeOAuthOption) = viewModelScope.launch {
+        _openCodeOAuthOptions.value = emptyList()
+        _geminiFeedback.value = "Starting OpenCode OAuth (${option.integrationName})…"
+        app.antiGemBridgeManager.startOpenCodeOAuth(option.integrationId, option.methodId)
+            .onSuccess { res ->
+                _bridgeAuthUrl.value = res.url
+                _bridgeOAuthPrompt.value = res
+                _geminiFeedback.value = "Opened ${option.integrationName} OAuth in browser."
+            }
+            .onFailure { err ->
+                _geminiFeedback.value = err.message ?: "OpenCode OAuth failed"
+            }
+    }
+
+    fun submitOpenCodeOAuthCode(code: String) = viewModelScope.launch {
+        val prompt = _bridgeOAuthPrompt.value ?: return@launch
+        val intId = prompt.integrationId ?: return@launch
+        val attemptId = prompt.loginId ?: return@launch
+        app.antiGemBridgeManager.completeOpenCodeOAuth(intId, attemptId, code.trim())
+            .onSuccess {
+                _bridgeOAuthPrompt.value = null
+                _geminiFeedback.value = "OpenCode OAuth connected!"
+            }
+            .onFailure { err ->
+                _geminiFeedback.value = err.message ?: "Failed to verify code"
             }
     }
 
@@ -213,17 +260,43 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun runCliLoginAction(tool: CliToolKind, args: String) = viewModelScope.launch {
         when (tool) {
-            CliToolKind.AGY -> {
-                startAntiGravityBridgeLogin()
+            CliToolKind.AGY -> startAntiGravityBridgeLogin()
+            CliToolKind.CODEX -> {
+                _geminiFeedback.value = "Starting Codex (ChatGPT) OAuth via bridge…"
+                app.antiGemBridgeManager.startCodexOAuth()
+                    .onSuccess { res ->
+                        _bridgeAuthUrl.value = res.url
+                        _bridgeOAuthPrompt.value = res
+                        _geminiFeedback.value = "Opened ChatGPT OAuth for Codex."
+                    }
+                    .onFailure { err ->
+                        _geminiFeedback.value = err.message ?: "Codex OAuth failed"
+                    }
+            }
+            CliToolKind.OPENCODE -> {
+                _geminiFeedback.value = "Loading OpenCode OAuth providers…"
+                app.antiGemBridgeManager.listOpenCodeOAuthOptions()
+                    .onSuccess { options ->
+                        when {
+                            options.isEmpty() -> _geminiFeedback.value = "No OpenCode OAuth providers found; configure API key below."
+                            options.size == 1 -> startOpenCodeOAuthOption(options.first())
+                            else -> _openCodeOAuthOptions.value = options
+                        }
+                    }
+                    .onFailure { err ->
+                        _geminiFeedback.value = err.message ?: "OpenCode bridge failed"
+                    }
             }
             CliToolKind.CLAUDE -> {
+                _geminiFeedback.value = "Starting Claude OAuth via bridge…"
                 app.antiGemBridgeManager.startClaudeOAuth()
-                    .onSuccess { url ->
-                        if (url.startsWith("http")) _bridgeAuthUrl.value = url
+                    .onSuccess { res ->
+                        _bridgeAuthUrl.value = res.url
+                        _bridgeOAuthPrompt.value = res
+                        _geminiFeedback.value = "Opened Claude OAuth in browser."
                     }
-                    .onFailure {
-                        val mode = DeviceAccessMode.fromKey(settingsStore.settingsFlow.first().deviceAccessMode)
-                        app.cliBridgeManager.runCliTool(tool, args, mode)
+                    .onFailure { err ->
+                        _geminiFeedback.value = err.message ?: "Claude OAuth failed"
                     }
             }
             else -> {

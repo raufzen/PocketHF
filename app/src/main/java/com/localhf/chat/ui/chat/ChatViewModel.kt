@@ -51,6 +51,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val codexModels: StateFlow<List<RemoteModelOption>> = repository.codexModels
     val claudeModels: StateFlow<List<RemoteModelOption>> = repository.claudeModels
     val openCodeModels: StateFlow<List<RemoteModelOption>> = repository.openCodeModels
+    val bridgeStatus = app.antiGemBridgeManager.status
     val pendingToolApproval: StateFlow<PendingToolApproval?> = repository.pendingToolApproval
     val speakingMessageId: StateFlow<Long?> = voiceManager.speakingMessageId
 

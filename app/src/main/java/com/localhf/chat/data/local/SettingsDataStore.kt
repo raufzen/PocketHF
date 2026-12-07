@@ -17,7 +17,8 @@ private val Context.dataStore by preferencesDataStore(name = "pockethf_settings"
 
 enum class AiProvider(val displayName: String, val badge: String) {
     LOCAL("Local Offline (GGUF)", "Local"),
-    GEMINI("AntiGravity / Gemini", "Gemini"),
+    ANTIGRAVITY("AntiGravity (agy)", "AGY"),
+    GEMINI("Google Gemini (API Key)", "Gemini"),
     CODEX("Codex / OpenAI", "Codex"),
     CLAUDE("Claude / Anthropic", "Claude"),
     OPENCODE("OpenCode / DeepSeek", "OpenCode")
@@ -76,6 +77,7 @@ data class AppSettings(
     val activeGeminiKeyIndex: Int = 0,
     val activeGeminiModel: String = "",
     val geminiImageModel: String = "",
+    val agyModel: String = "gemini-2.5-pro",
     val codexApiKey: String = "",
     val codexBaseUrl: String = DEFAULT_OPENAI_BASE_URL,
     val codexModel: String = "",
@@ -171,6 +173,7 @@ class SettingsDataStore(private val context: Context) {
         val ACTIVE_GEMINI_KEY_INDEX = intPreferencesKey("active_gemini_key_index")
         val ACTIVE_GEMINI_MODEL = stringPreferencesKey("active_gemini_model")
         val GEMINI_IMAGE_MODEL = stringPreferencesKey("gemini_image_model")
+        val AGY_MODEL = stringPreferencesKey("agy_model")
         val CODEX_API_KEY = stringPreferencesKey("codex_api_key")
         val CODEX_BASE_URL = stringPreferencesKey("codex_base_url")
         val CODEX_MODEL = stringPreferencesKey("codex_model")
@@ -268,6 +271,7 @@ class SettingsDataStore(private val context: Context) {
                 .coerceIn(0, (parsedKeys.size - 1).coerceAtLeast(0)),
             activeGeminiModel = prefs[Keys.ACTIVE_GEMINI_MODEL].orEmpty(),
             geminiImageModel = prefs[Keys.GEMINI_IMAGE_MODEL].orEmpty(),
+            agyModel = prefs[Keys.AGY_MODEL]?.ifBlank { "gemini-2.5-pro" } ?: "gemini-2.5-pro",
             codexApiKey = prefs[Keys.CODEX_API_KEY].orEmpty(),
             codexBaseUrl = prefs[Keys.CODEX_BASE_URL]?.ifBlank { AppSettings.DEFAULT_OPENAI_BASE_URL }
                 ?: AppSettings.DEFAULT_OPENAI_BASE_URL,

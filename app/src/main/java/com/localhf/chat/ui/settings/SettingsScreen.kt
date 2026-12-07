@@ -162,6 +162,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val bridgeStatus by viewModel.bridgeStatus.collectAsStateWithLifecycle()
     val bridgeAuthUrl by viewModel.bridgeAuthUrl.collectAsStateWithLifecycle()
+    val bridgeOAuthPrompt by viewModel.bridgeOAuthPrompt.collectAsStateWithLifecycle()
+    val openCodeOAuthOptions by viewModel.openCodeOAuthOptions.collectAsStateWithLifecycle()
 
     LaunchedEffect(bridgeAuthUrl) {
         bridgeAuthUrl?.let { url ->
@@ -842,6 +844,91 @@ fun SettingsScreen(
         )
     }
 
+    if (openCodeOAuthOptions.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissOpenCodeOAuthOptions,
+            title = { Text("Choose OpenCode OAuth Provider", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Pick a provider to sign in via AntiGem Bridge:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = pColors.textSecondary
+                    )
+                    openCodeOAuthOptions.forEach { opt ->
+                        OutlinedButton(
+                            onClick = { viewModel.startOpenCodeOAuthOption(opt) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("${opt.integrationName} (${opt.methodLabel})")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissOpenCodeOAuthOptions) { Text("Cancel") }
+            }
+        )
+    }
+
+    bridgeOAuthPrompt?.let { prompt ->
+        var manualCode by remember(prompt) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissBridgeOAuthPrompt,
+            title = { Text("${prompt.tool.uppercase()} OAuth Sign-In", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (prompt.message.isNotBlank()) {
+                        Text(prompt.message, style = MaterialTheme.typography.bodySmall, color = pColors.textSecondary)
+                    }
+                    prompt.userCode?.let { code ->
+                        Text("Verification / Device Code:", style = MaterialTheme.typography.labelMedium, color = pColors.textSecondary)
+                        Text(code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = pColors.primary)
+                    }
+                    SelectionContainer {
+                        Text(prompt.url, style = MaterialTheme.typography.bodySmall, color = pColors.info)
+                    }
+                    if (prompt.tool == "opencode" && prompt.loginId != null && prompt.integrationId != null) {
+                        OutlinedTextField(
+                            value = manualCode,
+                            onValueChange = { manualCode = it },
+                            label = { Text("Paste callback code (if prompted)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (manualCode.isNotBlank() && prompt.tool == "opencode") {
+                    Button(onClick = { viewModel.submitOpenCodeOAuthCode(manualCode) }) {
+                        Text("Verify Code")
+                    }
+                } else {
+                    Button(onClick = {
+                        prompt.userCode?.let { code ->
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Auth Code", code))
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(prompt.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }) {
+                        Text(if (prompt.userCode != null) "Copy Code & Open Browser" else "Open Browser")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    viewModel.refreshBridgeStatuses()
+                    viewModel.dismissBridgeOAuthPrompt()
+                }) { Text("Done") }
+            }
+        )
+    }
+
     pendingCliAuth?.let { auth ->
         AlertDialog(
             onDismissRequest = viewModel::dismissCliAuthPrompt,
@@ -1000,10 +1087,23 @@ private fun ProvidersAndHarnessesSubPage(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("CLI Account Logins (AntiGem Harnesses)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Authenticate AntiGravity (agy), Codex (ChatGPT Device Code), OpenCode, and Claude CLI directly inside your Workspace/Device shell.",
+                    "Authenticate AntiGravity (agy), Codex (ChatGPT OAuth), OpenCode, and Claude directly via the bundled AntiGem Go bridge.",
                     style = MaterialTheme.typography.bodySmall,
                     color = pColors.textSecondary
                 )
+                val statusLines = buildList {
+                    if (bridgeStatus.agyAccountsSummary.isNotBlank()) add("AGY: ${bridgeStatus.agyAccountsSummary}")
+                    if (bridgeStatus.codexAccountSummary.isNotBlank()) add("Codex: ${bridgeStatus.codexAccountSummary}")
+                    if (bridgeStatus.openCodeAccountSummary.isNotBlank()) add("OpenCode: ${bridgeStatus.openCodeAccountSummary}")
+                    if (bridgeStatus.claudeAccountSummary.isNotBlank()) add("Claude: ${bridgeStatus.claudeAccountSummary}")
+                }
+                if (statusLines.isNotEmpty()) {
+                    Text(
+                        text = statusLines.joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = pColors.info
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { onRunCliLogin(CliToolKind.AGY, "login") }, enabled = !loading) {
                         Text("AntiGravity Login")

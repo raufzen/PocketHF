@@ -107,7 +107,8 @@ class PocketHfApp : Application() {
             openAiApi = openAiCompatibleApi,
             agentToolExecutor = agentToolExecutor,
             voiceManager = voiceManager,
-            downloadManager = downloadManager
+            downloadManager = downloadManager,
+            antiGemBridgeManager = antiGemBridgeManager
         )
         appUpdater = AppUpdater(
             context = this,

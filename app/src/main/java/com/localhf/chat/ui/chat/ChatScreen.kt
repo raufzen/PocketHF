@@ -215,6 +215,7 @@ fun ChatScreen(
 ) {
     val engineState by viewModel.engineState.collectAsStateWithLifecycle()
     val isCloudGenerating by viewModel.isCloudGenerating.collectAsStateWithLifecycle()
+    val bridgeStatus by viewModel.bridgeStatus.collectAsStateWithLifecycle()
     val activeModel by viewModel.activeModel.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val geminiModels by viewModel.geminiModels.collectAsStateWithLifecycle()
@@ -261,12 +262,14 @@ fun ChatScreen(
 
     val usingGemini = settings.activeProvider == AiProvider.GEMINI && settings.geminiApiKeys.isNotEmpty()
     val isCloudProvider = settings.activeProvider != AiProvider.LOCAL
+    val isBridgeReady = bridgeStatus.state == com.localhf.chat.data.bridge.BridgeState.RUNNING
     val isModelReady = when (settings.activeProvider) {
         AiProvider.LOCAL -> activeModel != null
         AiProvider.GEMINI -> settings.geminiApiKeys.isNotEmpty()
-        AiProvider.CODEX -> settings.codexApiKey.isNotBlank() && settings.codexModel.isNotBlank()
-        AiProvider.CLAUDE -> settings.claudeApiKey.isNotBlank() && settings.claudeModel.isNotBlank()
-        AiProvider.OPENCODE -> settings.openCodeModel.isNotBlank()
+        AiProvider.ANTIGRAVITY -> isBridgeReady
+        AiProvider.CODEX -> (settings.codexApiKey.isNotBlank() && settings.codexModel.isNotBlank()) || isBridgeReady
+        AiProvider.CLAUDE -> (settings.claudeApiKey.isNotBlank() && settings.claudeModel.isNotBlank()) || isBridgeReady
+        AiProvider.OPENCODE -> settings.openCodeModel.isNotBlank() || isBridgeReady
     }
     val isGenerating = isCloudGenerating || engineState is EngineState.Generating || engineState is EngineState.ProcessingPrompt
     val isLoadingModel = settings.activeProvider == AiProvider.LOCAL && engineState is EngineState.LoadingModel
@@ -489,6 +492,7 @@ fun ChatScreen(
                             ) {
                                 val (dotColor, statusLabel) = when {
                                     isGenerating -> pColors.warning to "Generating…"
+                                    settings.activeProvider == AiProvider.ANTIGRAVITY -> pColors.info to "AGY Bridge"
                                     settings.activeProvider == AiProvider.GEMINI && settings.geminiApiKeys.isNotEmpty() -> pColors.info to "Gemini"
                                     settings.activeProvider == AiProvider.CODEX -> pColors.accentAlt to "Codex"
                                     settings.activeProvider == AiProvider.CLAUDE -> pColors.accent to "Claude"
@@ -508,10 +512,11 @@ fun ChatScreen(
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
                                         text = when (settings.activeProvider) {
+                                            AiProvider.ANTIGRAVITY -> settings.agyModel.ifBlank { "AntiGravity (agy)" }
                                             AiProvider.GEMINI -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
                                             AiProvider.CODEX -> settings.codexModel.ifBlank { "Codex / OpenAI" }
                                             AiProvider.CLAUDE -> settings.claudeModel.ifBlank { "Claude" }
-                                            AiProvider.OPENCODE -> settings.openCodeModel.ifBlank { "OpenCode / DeepSeek" }
+                                            AiProvider.OPENCODE -> settings.openCodeModel.ifBlank { "OpenCode" }
                                             AiProvider.LOCAL -> activeModel?.displayName ?: "PocketHF Local"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
@@ -692,6 +697,7 @@ fun ChatScreen(
                             isModelReady = isModelReady,
                             activeModel = activeModel,
                             activeCloudModelName = when (settings.activeProvider) {
+                                AiProvider.ANTIGRAVITY -> settings.agyModel
                                 AiProvider.GEMINI -> settings.activeGeminiModel
                                 AiProvider.CODEX -> settings.codexModel
                                 AiProvider.CLAUDE -> settings.claudeModel
@@ -973,10 +979,11 @@ fun ChatScreen(
                     inputText = inputText,
                     onInputChange = viewModel::updateInput,
                     placeholder = when (settings.activeProvider) {
+                        AiProvider.ANTIGRAVITY -> "Ask AntiGravity (agy) or /…"
                         AiProvider.GEMINI -> if (settings.activeGeminiModel.contains("image", true)) "Describe an image or type /…" else "Message ${settings.activeGeminiModel.ifBlank { "Gemini" }} or type /…"
-                        AiProvider.CODEX -> "Ask Codex (${settings.codexModel.ifBlank { "configure in Settings" }}) or /…"
-                        AiProvider.CLAUDE -> "Ask Claude (${settings.claudeModel.ifBlank { "configure in Settings" }}) or /…"
-                        AiProvider.OPENCODE -> "Ask OpenCode (${settings.openCodeModel.ifBlank { "configure in Settings" }}) or /…"
+                        AiProvider.CODEX -> "Ask Codex (${settings.codexModel.ifBlank { "Bridge / OAuth" }}) or /…"
+                        AiProvider.CLAUDE -> "Ask Claude (${settings.claudeModel.ifBlank { "Bridge / OAuth" }}) or /…"
+                        AiProvider.OPENCODE -> "Ask OpenCode (${settings.openCodeModel.ifBlank { "Bridge / OAuth" }}) or /…"
                         AiProvider.LOCAL -> if (activeModel != null) "Ask anything offline or type /…" else "Tap above to select a model…"
                     },
                     enabled = !isLoadingModel,
@@ -1126,6 +1133,7 @@ fun ChatScreen(
         val lastAssistant = messages.lastOrNull { it.role == "assistant" }
         JarvisDialog(
             activeProviderLabel = when (settings.activeProvider) {
+                AiProvider.ANTIGRAVITY -> settings.agyModel.ifBlank { "AntiGravity" }
                 AiProvider.GEMINI -> settings.activeGeminiModel.ifBlank { "Google Gemini" }
                 AiProvider.CODEX -> settings.codexModel.ifBlank { "Codex" }
                 AiProvider.CLAUDE -> settings.claudeModel.ifBlank { "Claude" }
@@ -1902,22 +1910,27 @@ private fun EmptyChatView(
         if (isLoadingModel) {
             CircularProgressIndicator()
         } else if (!isModelReady) {
-            if (localModelsCount > 0) {
-                Button(onClick = onOpenModelPicker) {
-                    Text("Load Downloaded Model")
+            if (activeProvider == AiProvider.LOCAL) {
+                if (localModelsCount > 0) {
+                    Button(onClick = onOpenModelPicker) {
+                        Text("Load Downloaded Model")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Button(onClick = onOpenModels) {
+                    Icon(Icons.Default.Download, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Download / Import Offline Models")
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            Button(onClick = onOpenModels) {
-                Icon(Icons.Default.Download, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Download / Import Offline Models")
-            }
-            Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onOpenSettings) {
                 Icon(Icons.Default.Key, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Configure Gemini / Codex / Claude")
+                Text(
+                    if (activeProvider == AiProvider.LOCAL) "Configure Gemini / Codex / Claude"
+                    else "Sign in / Configure ${activeProvider.displayName}"
+                )
             }
         } else {
             val suggestions = if (activeProvider == AiProvider.GEMINI && activeCloudModelName.contains("image", true)) {

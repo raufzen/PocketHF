@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.5.0
+- **Full AntiGem OAuth Logins for All 4 Harnesses**:
+  - **AntiGravity (`agy`)**: Calls `POST /api/auth/start-login` and polls `/api/auth/login-url` (`loginUrl`) + `/api/agy/accounts` to sign in via Google OAuth in browser.
+  - **Codex**: Starts `codex app-server` via `/api/codex/start` and triggers ChatGPT OAuth (`account/login/start`) with browser link + device code support.
+  - **OpenCode**: Fetches `/api/opencode/x/integration` OAuth providers, lets you pick your provider, and completes browser OAuth + verification code via `/api/opencode/x/integration/{id}/connect/oauth`.
+  - **Claude**: Starts Claude OAuth via `/api/claude/auth/login` with live status polling.
+- **Direct Chat with `AGY`, `Codex`, `OpenCode`, and `Claude` in ChatScreen**:
+  - Added `AiProvider.ANTIGRAVITY` (`AntiGravity (agy)`) and fixed `ChatScreen` so selecting `AntiGravity`, `OpenCode`, `Codex`, or `Claude` never redirects to the Offline GGUF download screen.
+  - Wired `ChatRepository` to route `AntiGravity`, `Codex`, `OpenCode`, and `Claude` turns directly through `AntiGemBridgeManager` (`libagy_bridge.so`) when using OAuth/bridge sessions.
+
 ## v1.4.0
 - **Bundled AntiGem Go Bridge (`libagy_bridge.so`)**: Compiles `antigem/antigem`'s `agy_ide_bridge` directly into PocketHF's native library directory (`arm64-v8a` & `x86_64`), running on `127.0.0.1:12345` to drive real **AntiGravity (`agy`) OAuth login**, **Claude Code OAuth**, **Codex**, and **OpenCode** installers/logins inside PocketHF.
 

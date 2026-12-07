@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import com.localhf.chat.data.agent.AgentToolExecutor
 import com.localhf.chat.data.agent.PendingToolApproval
+import com.localhf.chat.data.bridge.AntiGemBridgeManager
 import com.localhf.chat.data.download.ModelDownloadManager
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppDatabase
@@ -48,7 +49,8 @@ class ChatRepository(
     private val openAiApi: OpenAiCompatibleApi,
     private val agentToolExecutor: AgentToolExecutor,
     private val voiceManager: VoiceManager,
-    private val downloadManager: ModelDownloadManager
+    private val downloadManager: ModelDownloadManager,
+    private val antiGemBridgeManager: AntiGemBridgeManager
 ) {
     private val conversationDao = db.conversationDao()
     private val messageDao = db.messageDao()
@@ -303,28 +305,23 @@ class ChatRepository(
         val prefs = settingsDataStore.settingsFlow.first()
 
         val activeDisplayName = when (provider) {
+            AiProvider.ANTIGRAVITY -> "AntiGravity (${prefs.agyModel.ifBlank { "agy" }})"
             AiProvider.GEMINI -> {
                 if (prefs.geminiApiKeys.isEmpty()) throw IllegalStateException("Add a Google Gemini API key in Settings first.")
                 if (prefs.activeGeminiModel.isBlank()) throw IllegalStateException("No Gemini model selected.")
                 "Gemini (${prefs.activeGeminiModel})"
             }
             AiProvider.CODEX -> {
-                if (prefs.codexApiKey.isBlank() || prefs.codexModel.isBlank()) {
-                    throw IllegalStateException("Configure Codex/OpenAI API key & model in Settings → Providers.")
-                }
-                "Codex (${prefs.codexModel})"
+                if (prefs.codexApiKey.isNotBlank() && prefs.codexModel.isNotBlank()) "Codex (${prefs.codexModel})"
+                else "Codex (Bridge)"
             }
             AiProvider.CLAUDE -> {
-                if (prefs.claudeApiKey.isBlank() || prefs.claudeModel.isBlank()) {
-                    throw IllegalStateException("Configure Claude API key & model in Settings → Providers.")
-                }
-                "Claude (${prefs.claudeModel})"
+                if (prefs.claudeApiKey.isNotBlank() && prefs.claudeModel.isNotBlank()) "Claude (${prefs.claudeModel})"
+                else "Claude (Bridge)"
             }
             AiProvider.OPENCODE -> {
-                if (prefs.openCodeModel.isBlank()) {
-                    throw IllegalStateException("Configure OpenCode/DeepSeek endpoint & model in Settings → Providers.")
-                }
-                "OpenCode (${prefs.openCodeModel})"
+                if (prefs.openCodeModel.isNotBlank()) "OpenCode (${prefs.openCodeModel})"
+                else "OpenCode (Bridge)"
             }
             AiProvider.LOCAL -> {
                 val local = _activeLocalModel.value
@@ -441,6 +438,13 @@ class ChatRepository(
                     }
 
                     when (provider) {
+                        AiProvider.ANTIGRAVITY -> {
+                            antiGemBridgeManager.sendAntiGravityPrompt(
+                                conversationId = conversationId,
+                                promptText = currentPrompt,
+                                onChunk = ::emitStepChunk
+                            )
+                        }
                         AiProvider.GEMINI -> {
                             streamGeminiWithKeyRotation(
                                 prefs = prefs,
@@ -453,42 +457,69 @@ class ChatRepository(
                             )
                         }
                         AiProvider.CODEX -> {
-                            openAiApi.streamOpenAiChat(
-                                baseUrl = prefs.codexBaseUrl,
-                                apiKey = prefs.codexApiKey,
-                                modelId = prefs.codexModel,
-                                systemPrompt = effectiveSystem,
-                                history = workingHistory,
-                                userPrompt = currentPrompt,
-                                temperature = prefs.temperature,
-                                topP = prefs.topP,
-                                maxTokens = prefs.maxTokens
-                            ).collect { emitStepChunk(it) }
+                            if (prefs.codexApiKey.isNotBlank() && prefs.codexModel.isNotBlank()) {
+                                openAiApi.streamOpenAiChat(
+                                    baseUrl = prefs.codexBaseUrl,
+                                    apiKey = prefs.codexApiKey,
+                                    modelId = prefs.codexModel,
+                                    systemPrompt = effectiveSystem,
+                                    history = workingHistory,
+                                    userPrompt = currentPrompt,
+                                    temperature = prefs.temperature,
+                                    topP = prefs.topP,
+                                    maxTokens = prefs.maxTokens
+                                ).collect { emitStepChunk(it) }
+                            } else {
+                                antiGemBridgeManager.sendCodexPrompt(
+                                    conversationId = conversationId,
+                                    promptText = currentPrompt,
+                                    modelId = prefs.codexModel,
+                                    onChunk = ::emitStepChunk
+                                )
+                            }
                         }
                         AiProvider.CLAUDE -> {
-                            openAiApi.streamAnthropicChat(
-                                baseUrl = prefs.claudeBaseUrl,
-                                apiKey = prefs.claudeApiKey,
-                                modelId = prefs.claudeModel,
-                                systemPrompt = effectiveSystem,
-                                history = workingHistory,
-                                userPrompt = currentPrompt,
-                                temperature = prefs.temperature,
-                                maxTokens = prefs.maxTokens
-                            ).collect { emitStepChunk(it) }
+                            if (prefs.claudeApiKey.isNotBlank() && prefs.claudeModel.isNotBlank()) {
+                                openAiApi.streamAnthropicChat(
+                                    baseUrl = prefs.claudeBaseUrl,
+                                    apiKey = prefs.claudeApiKey,
+                                    modelId = prefs.claudeModel,
+                                    systemPrompt = effectiveSystem,
+                                    history = workingHistory,
+                                    userPrompt = currentPrompt,
+                                    temperature = prefs.temperature,
+                                    maxTokens = prefs.maxTokens
+                                ).collect { emitStepChunk(it) }
+                            } else {
+                                antiGemBridgeManager.sendClaudePrompt(
+                                    conversationId = conversationId,
+                                    promptText = currentPrompt,
+                                    modelId = prefs.claudeModel,
+                                    onChunk = ::emitStepChunk
+                                )
+                            }
                         }
                         AiProvider.OPENCODE -> {
-                            openAiApi.streamOpenAiChat(
-                                baseUrl = prefs.openCodeBaseUrl,
-                                apiKey = prefs.openCodeApiKey,
-                                modelId = prefs.openCodeModel,
-                                systemPrompt = effectiveSystem,
-                                history = workingHistory,
-                                userPrompt = currentPrompt,
-                                temperature = prefs.temperature,
-                                topP = prefs.topP,
-                                maxTokens = prefs.maxTokens
-                            ).collect { emitStepChunk(it) }
+                            if (prefs.openCodeApiKey.isNotBlank() && prefs.openCodeModel.isNotBlank()) {
+                                openAiApi.streamOpenAiChat(
+                                    baseUrl = prefs.openCodeBaseUrl,
+                                    apiKey = prefs.openCodeApiKey,
+                                    modelId = prefs.openCodeModel,
+                                    systemPrompt = effectiveSystem,
+                                    history = workingHistory,
+                                    userPrompt = currentPrompt,
+                                    temperature = prefs.temperature,
+                                    topP = prefs.topP,
+                                    maxTokens = prefs.maxTokens
+                                ).collect { emitStepChunk(it) }
+                            } else {
+                                antiGemBridgeManager.sendOpenCodePrompt(
+                                    conversationId = conversationId,
+                                    promptText = currentPrompt,
+                                    modelId = prefs.openCodeModel,
+                                    onChunk = ::emitStepChunk
+                                )
+                            }
                         }
                         AiProvider.LOCAL -> {
                             llamaEngine.updateSampling(prefs.temperature, prefs.topP)
