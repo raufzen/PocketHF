@@ -22,8 +22,11 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 
 enum class RootfsMirror(val label: String, val subtitle: String, val url: String) {
     GITHUB(
@@ -153,6 +156,49 @@ class LinuxEnvironmentManager(
                 }
             }
         }
+        repairBrokenRootfsSymlinks()
+    }
+
+    /**
+     * Repairs ZIP-extracted POSIX symlinks that were previously written as tiny plain-text
+     * target-path files (e.g. `libreadline.so.8` containing `"libreadline.so.8.2"`).
+     */
+    private fun repairBrokenRootfsSymlinks() {
+        val dirsToRepair = listOf(
+            File(rootfsDir, "usr/lib"),
+            File(rootfsDir, "lib"),
+            File(rootfsDir, "usr/bin"),
+            File(rootfsDir, "usr/bin/applets"),
+            File(rootfsDir, "bin"),
+            File(rootfsDir, "usr/libexec")
+        )
+        dirsToRepair.forEach { dir ->
+            if (!dir.isDirectory) return@forEach
+            dir.listFiles()?.forEach { f ->
+                val len = f.length()
+                if (f.isFile && len in 1L..240L) {
+                    val isAlreadySymlink = runCatching {
+                        Os.lstat(f.absolutePath).st_mode and 0xF000 == 0xA000
+                    }.getOrDefault(false)
+                    if (!isAlreadySymlink) {
+                        val content = runCatching { f.readText(Charsets.UTF_8).trim() }.getOrNull()
+                        if (!content.isNullOrBlank() &&
+                            !content.contains('\n') &&
+                            !content.contains('\u0000') &&
+                            !content.startsWith("#!")
+                        ) {
+                            val resolvedTarget = File(dir, content)
+                            if (resolvedTarget.exists() || content.contains(".so") || content.startsWith("../")) {
+                                runCatching {
+                                    f.delete()
+                                    Os.symlink(content, f.absolutePath)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun logInstall(msg: String) {
@@ -268,26 +314,43 @@ class LinuxEnvironmentManager(
             return
         }
 
-        // Standard ZIP extraction (e.g. bootrapz_*.zip)
+        // ZIP extraction preserving POSIX S_IFLNK symlinks & Unix permissions (matching AntiGem)
+        val unixModes = readZipUnixModes(archiveFile)
         var count = 0
-        ZipInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { zis ->
-            var entry = zis.nextEntry
+        ZipFile(archiveFile).use { zip ->
             val buffer = ByteArray(32 * 1024)
-            while (entry != null) {
-                val cleanName = entry.name.trimStart('/')
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                val rawName = entry.name
+                val cleanName = rawName.trimStart('/')
                 if (cleanName.isNotEmpty() && !cleanName.contains("..")) {
                     val outFile = File(rootfsDir, cleanName)
-                    if (entry.isDirectory) {
+                    val unixMode = unixModes[rawName] ?: 0
+                    if ((unixMode and 0xF000) == 0xA000) {
+                        outFile.parentFile?.mkdirs()
+                        if (outFile.exists()) outFile.delete()
+                        val symlinkTarget = zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+                        if (symlinkTarget.isNotBlank()) {
+                            runCatching { Os.symlink(symlinkTarget, outFile.absolutePath) }
+                        }
+                    } else if (entry.isDirectory) {
                         outFile.mkdirs()
+                        if (unixMode != 0) runCatching { Os.chmod(outFile.absolutePath, unixMode and 0x1FF) }
                     } else {
                         outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { fos ->
-                            var len: Int
-                            while (zis.read(buffer).also { len = it } > 0) {
-                                fos.write(buffer, 0, len)
+                        if (outFile.exists()) outFile.delete()
+                        zip.getInputStream(entry).use { input ->
+                            FileOutputStream(outFile).use { fos ->
+                                var len: Int
+                                while (input.read(buffer).also { len = it } > 0) {
+                                    fos.write(buffer, 0, len)
+                                }
                             }
                         }
-                        if (cleanName.contains("/bin/") || cleanName.startsWith("bin/") || cleanName.endsWith(".sh")) {
+                        if (unixMode != 0) {
+                            runCatching { Os.chmod(outFile.absolutePath, unixMode and 0x1FF) }
+                        } else if (cleanName.contains("/bin/") || cleanName.startsWith("bin/") || cleanName.endsWith(".sh")) {
                             outFile.setExecutable(true, false)
                         }
                     }
@@ -296,10 +359,45 @@ class LinuxEnvironmentManager(
                         _installState.value = LinuxInstallState.Extracting("Extracting rootfs…", count)
                     }
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
             }
         }
+    }
+
+    private fun readZipUnixModes(file: File): Map<String, Int> = try {
+        RandomAccessFile(file, "r").use { raf ->
+            val len = raf.length()
+            val tailLen = minOf(len, 22L + 65535L).toInt()
+            val tail = ByteArray(tailLen)
+            raf.seek(len - tailLen)
+            raf.readFully(tail)
+            val t = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN)
+            val eocd = (tailLen - 22 downTo 0).firstOrNull { t.getInt(it) == 0x06054b50 }
+                ?: return@use emptyMap()
+            val cdSize = t.getInt(eocd + 12).toLong() and 0xFFFFFFFFL
+            val cdOffset = t.getInt(eocd + 16).toLong() and 0xFFFFFFFFL
+            if (cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL || cdOffset + cdSize > len) return@use emptyMap()
+            val cd = ByteArray(cdSize.toInt())
+            raf.seek(cdOffset)
+            raf.readFully(cd)
+            val c = ByteBuffer.wrap(cd).order(ByteOrder.LITTLE_ENDIAN)
+            val modes = HashMap<String, Int>()
+            var p = 0
+            while (p + 46 <= cd.size && c.getInt(p) == 0x02014b50) {
+                val madeBy = c.getShort(p + 4).toInt() and 0xFFFF
+                val nameLen = c.getShort(p + 28).toInt() and 0xFFFF
+                val extraLen = c.getShort(p + 30).toInt() and 0xFFFF
+                val commentLen = c.getShort(p + 32).toInt() and 0xFFFF
+                val externalAttrs = c.getInt(p + 38)
+                if (p + 46 + nameLen > cd.size) break
+                if (madeBy shr 8 == 3) {
+                    modes[String(cd, p + 46, nameLen, Charsets.UTF_8)] = (externalAttrs ushr 16) and 0xFFFF
+                }
+                p += 46 + nameLen + extraLen + commentLen
+            }
+            modes
+        }
+    } catch (_: Exception) {
+        emptyMap()
     }
 
     private fun resolveAbiUrl(url: String): String {

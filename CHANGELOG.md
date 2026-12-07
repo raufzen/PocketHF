@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.3.2
+- **Fixed `CANNOT LINK EXECUTABLE ... libreadline.so.8: only found 18 bytes`**: Ported AntiGem's exact `readZipUnixModes` + `Os.symlink` (`S_IFLNK`) ZIP extraction and added automatic startup symlink repair (`repairBrokenRootfsSymlinks`) for already-extracted rootfs `.so` and binary symlinks (`libreadline.so.8 -> libreadline.so.8.2`, etc.).
+
 ## v1.3.1
 - **Fixed `error=13, Permission denied` on Linux Rootfs Binaries**: Set `targetSdk = 28` (matching AntiGem & Termux so Android's SELinux W^X restriction no longer blocks `execve()` on `/data/user/0/com.localhf.chat/files/linux/rootfs/usr/bin/bash`, `curl`, `node`, `codex`, `opencode`, `claude`, `gh`), and added automatic `chmod +x` + `SYMLINKS.txt` restoration on startup.
 
