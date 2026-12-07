@@ -1,5 +1,6 @@
 package com.localhf.llama.internal
 
+import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
 import com.localhf.llama.ChatTurn
@@ -23,6 +24,7 @@ import java.io.File
 import java.io.IOException
 
 internal class LlamaEngineImpl private constructor(
+    private val appContext: Context,
     private val nativeLibDir: String
 ) : LlamaEngine {
 
@@ -34,7 +36,8 @@ internal class LlamaEngineImpl private constructor(
 
         fun getInstance(context: Context): LlamaEngineImpl =
             instance ?: synchronized(this) {
-                instance ?: LlamaEngineImpl(context.applicationInfo.nativeLibraryDir).also {
+                val appCtx = context.applicationContext
+                instance ?: LlamaEngineImpl(appCtx, appCtx.applicationInfo.nativeLibraryDir).also {
                     instance = it
                 }
             }
@@ -110,6 +113,29 @@ internal class LlamaEngineImpl private constructor(
                     nativeUnload()
                     loadedModelPath = null
                 }
+                System.gc()
+
+                // Pre-flight Android RAM guard so 1.5GB-2.5GB models adapt context size instead of hitting LMK crash
+                val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                val fileSizeBytes = modelFile.length()
+                val availBytes = memInfo.availMem
+                val headroomBytes = availBytes - fileSizeBytes
+
+                if (memInfo.lowMemory || availBytes < (fileSizeBytes * 0.65).toLong() + 260_000_000L) {
+                    val availMb = availBytes / (1024 * 1024)
+                    val fileMb = fileSizeBytes / (1024 * 1024)
+                    throw IOException(
+                        "Not enough free RAM (${availMb}MB free for ${fileMb}MB model). Close background apps or load a 0.5B-1B GGUF model."
+                    )
+                }
+
+                val safeContextSize = when {
+                    fileSizeBytes >= 1_400_000_000L && headroomBytes < 900_000_000L -> config.contextSize.coerceAtMost(1024)
+                    fileSizeBytes >= 1_200_000_000L -> config.contextSize.coerceAtMost(2048)
+                    else -> config.contextSize
+                }
 
                 val loadCode = nativeLoadModel(path)
                 if (loadCode != 0) {
@@ -117,7 +143,7 @@ internal class LlamaEngineImpl private constructor(
                 }
 
                 val prepCode = nativePrepare(
-                    config.contextSize,
+                    safeContextSize,
                     config.threads,
                     config.temperature,
                     config.topP

@@ -25,6 +25,7 @@ data class DashboardUserRecord(
     val handle: String,
     val email: String = "",
     val passwordHash: String = "",
+    val authProvider: String = "local",
     val isGuest: Boolean = false,
     val deviceLabel: String = "${Build.MANUFACTURER} ${Build.MODEL}",
     val registeredAt: Long = System.currentTimeMillis(),
@@ -163,6 +164,7 @@ class UserDashboardManager(
             userId = "guest_${UUID.randomUUID().toString().take(8)}",
             displayName = "Guest Builder",
             handle = "@guest",
+            authProvider = "guest",
             isGuest = true,
             registeredAt = now,
             lastSeenAt = now
@@ -177,6 +179,40 @@ class UserDashboardManager(
         )
         guest
     }
+
+    suspend fun signInWithGoogleAccount(email: String, displayName: String? = null): DashboardUserRecord =
+        withContext(Dispatchers.IO) {
+            val cleanEmail = email.trim().lowercase()
+            val derivedName = displayName?.takeIf { it.isNotBlank() }
+                ?: cleanEmail.substringBefore('@').replaceFirstChar { it.uppercase() }
+            val derivedHandle = "@" + cleanEmail.substringBefore('@').replace(Regex("[^a-zA-Z0-9._-]"), "")
+            val now = System.currentTimeMillis()
+            val existing = _state.value.users.firstOrNull { !it.isGuest && it.email.equals(cleanEmail, true) }
+            val record = existing?.copy(
+                displayName = derivedName,
+                authProvider = "google",
+                lastSeenAt = now
+            ) ?: DashboardUserRecord(
+                userId = "google_${cleanEmail.hashCode().toUInt()}",
+                displayName = derivedName,
+                handle = derivedHandle,
+                email = cleanEmail,
+                authProvider = "google",
+                isGuest = false,
+                registeredAt = now,
+                lastSeenAt = now
+            )
+            val updated = (listOf(record) + _state.value.users.filterNot { it.userId == record.userId })
+                .sortedByDescending { it.lastSeenAt }
+            persistLocal(updated, record.userId, onboardingHandled = true)
+            _state.value = _state.value.copy(
+                currentUser = record,
+                onboardingHandled = true,
+                users = updated
+            )
+            syncCloudIfConfigured()
+            record
+        }
 
     fun signOut() {
         prefs.edit().remove("current_user_id").apply()

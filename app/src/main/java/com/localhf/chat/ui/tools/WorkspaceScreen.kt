@@ -93,6 +93,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.device.RootShell
 import com.localhf.chat.data.device.ShizukuShell
@@ -136,6 +137,9 @@ fun WorkspaceScreen(
     val gitHubProfile by workspaceViewModel.gitHubProfile.collectAsStateWithLifecycle()
     val userRepos by workspaceViewModel.userRepos.collectAsStateWithLifecycle()
     val isGitHubBusy by workspaceViewModel.isGitHubBusy.collectAsStateWithLifecycle()
+    val cliLog by workspaceViewModel.cliLog.collectAsStateWithLifecycle()
+    val isCliBusy by workspaceViewModel.isCliBusy.collectAsStateWithLifecycle()
+    val detectedCliBinaries by workspaceViewModel.detectedCliBinaries.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedback) {
@@ -201,7 +205,8 @@ fun WorkspaceScreen(
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Files") })
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Private Space") })
                 Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("GitHub") })
-                Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Notes & Tools") })
+                Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("CLI / Agy") })
+                Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("Notes & Tools") })
             }
 
             when (selectedTab) {
@@ -257,6 +262,16 @@ fun WorkspaceScreen(
                     onCloneRepo = { repo, br -> workspaceViewModel.cloneRepoToWorkspace(repo, br) },
                     onLoadMyRepos = { workspaceViewModel.loadMyGitHubRepos() },
                     onDisconnect = { workspaceViewModel.disconnectGitHubProfile() }
+                )
+                4 -> CliRunnersTab(
+                    terminalMode = terminalMode,
+                    detectedBinaries = detectedCliBinaries,
+                    cliLog = cliLog,
+                    isBusy = isCliBusy,
+                    onDetect = { workspaceViewModel.detectCliTools() },
+                    onRunCli = { tool, args -> workspaceViewModel.runCliTool(tool, args) },
+                    onInstallCli = { workspaceViewModel.installCliTool(it) },
+                    onClearLog = { workspaceViewModel.clearCliLog() }
                 )
                 else -> NotesMemoryCommandsTab(
                     settings = settings,
@@ -1292,6 +1307,132 @@ private fun GitHubTab(
                         Text("Clone")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CliRunnersTab(
+    terminalMode: DeviceAccessMode,
+    detectedBinaries: Map<CliToolKind, Boolean>,
+    cliLog: String,
+    isBusy: Boolean,
+    onDetect: () -> Unit,
+    onRunCli: (CliToolKind, String) -> Unit,
+    onInstallCli: (CliToolKind) -> Unit,
+    onClearLog: () -> Unit
+) {
+    val c = LocalPocketColors.current
+    var selectedTool by remember { mutableStateOf(CliToolKind.AGY) }
+    var argsInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) { onDetect() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("AntiGravity & CLI Agents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                Text("Target: ${terminalMode.label}", style = MaterialTheme.typography.labelSmall, color = c.accent)
+            }
+            OutlinedButton(onClick = onDetect, enabled = !isBusy) {
+                Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Scan")
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            CliToolKind.entries.forEach { tool ->
+                val installed = detectedBinaries[tool] == true
+                FilterChip(
+                    selected = selectedTool == tool,
+                    onClick = { selectedTool = tool },
+                    label = {
+                        Text(
+                            "${tool.binaryName}${if (installed) " ✓" else ""}",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                )
+            }
+        }
+
+        Surface(
+            color = c.surface,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, c.border, RoundedCornerShape(14.dp))
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(selectedTool.title, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                Text(
+                    if (detectedBinaries[selectedTool] == true) "Installed in ${terminalMode.label} PATH"
+                    else "Not detected yet. Tap Install (uses npm/rootfs) or run custom args.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textMuted
+                )
+                OutlinedTextField(
+                    value = argsInput,
+                    onValueChange = { argsInput = it },
+                    label = { Text("Arguments (blank runs `${selectedTool.sampleCommand}`)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onRunCli(selectedTool, argsInput) },
+                        enabled = !isBusy
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Run ${selectedTool.binaryName}")
+                    }
+                    OutlinedButton(
+                        onClick = { onInstallCli(selectedTool) },
+                        enabled = !isBusy
+                    ) { Text("Install") }
+                    TextButton(onClick = onClearLog) { Text("Clear") }
+                }
+            }
+        }
+
+        if (isBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+
+        Surface(
+            color = c.codeBackground,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .border(1.dp, c.border, RoundedCornerShape(14.dp))
+        ) {
+            SelectionContainer {
+                Text(
+                    text = cliLog.ifBlank { "CLI output for agy / opencode / claude / codex will appear here…" },
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp)
+                )
             }
         }
     }

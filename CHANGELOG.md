@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.1
+- **Fixed Large GGUF Model (1.5GB–2.5GB+) Load Crash / Auto-Back**: Fixed Android Low Memory Killer (LMK) & SWA KV-cache OOM crashes during model loading (`llama_jni.cpp` now enforces `use_mmap=true`, `n_gpu_layers=0`, `Q8_0` KV cache, `BATCH_SIZE=256`, `swa_full=false`, and automatic context fallback; `LlamaEngineImpl` performs pre-flight `ActivityManager.MemoryInfo` RAM checks and adaptive context sizing).
+- **Google Account Sign-In**: Added **Continue with Google** account picker directly in the Sign-Up / Login dialog for safe on-device & cloud-synced profile linking.
+- **AntiGravity (`agy`) & OpenCode CLI Runner**: Added dedicated **CLI / Agy** tab in Workspace to detect, install, and run `agy`, `opencode`, `claude`, and `codex` CLIs inside your Linux sandbox or opted-in Shizuku/Root shell.
+
 ## v1.1.0
 - **iOS 27 Floating Liquid Glass UI/UX**: Added frosted translucent `LiquidGlass` surfaces, specular hairline borders, and a floating glass pill bottom navigation bar with active glow indicator (`Settings → Themes → Liquid Glass UI`).
 - **Optional Sign-Up / Login & Cloud-Ready Live User Dashboard**: First-launch onboarding with **Sign Up / Log In / Continue as Guest**, live active-user heartbeat badge (`Live`), total registered user counter, user directory, and optional **Supabase / Firebase RTDB / Custom REST** sync.

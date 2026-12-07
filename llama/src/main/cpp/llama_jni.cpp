@@ -17,9 +17,9 @@ constexpr int N_THREADS_MIN       = 2;
 constexpr int N_THREADS_MAX       = 6;
 constexpr int N_THREADS_HEADROOM  = 2;
 
-constexpr int DEFAULT_CONTEXT_SIZE = 4096;
+constexpr int DEFAULT_CONTEXT_SIZE = 2048;
 constexpr int OVERFLOW_HEADROOM    = 8;
-constexpr int BATCH_SIZE           = 512;
+constexpr int BATCH_SIZE           = 256;
 
 constexpr const char *ROLE_SYSTEM    = "system";
 constexpr const char *ROLE_USER      = "user";
@@ -183,8 +183,11 @@ Java_com_localhf_llama_internal_LlamaEngineImpl_nativeLoadModel(JNIEnv *env, job
     }
 
     llama_model_params model_params = llama_model_default_params();
+    model_params.use_mmap = true;
+    model_params.use_mlock = false;
+    model_params.n_gpu_layers = 0; // Keep weights on CPU/NEON mmap to prevent mobile GPU driver OOM crashes
     const auto *model_path = env->GetStringUTFChars(jmodel_path, nullptr);
-    LOGi("Loading GGUF model: %s", model_path);
+    LOGi("Loading GGUF model (mmap=true, ngl=0): %s", model_path);
     auto *model = llama_model_load_from_file(model_path, model_params);
     env->ReleaseStringUTFChars(jmodel_path, model_path);
     if (!model) {
@@ -221,15 +224,30 @@ Java_com_localhf_llama_internal_LlamaEngineImpl_nativePrepare(
     }
 
     llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = target_ctx;
     ctx_params.n_batch = BATCH_SIZE;
     ctx_params.n_ubatch = BATCH_SIZE;
     ctx_params.n_threads = n_threads;
     ctx_params.n_threads_batch = n_threads;
+    ctx_params.type_k = GGML_TYPE_Q8_0;
+    ctx_params.type_v = GGML_TYPE_Q8_0;
+    ctx_params.offload_kqv = false;
+    ctx_params.op_offload = false;
+    ctx_params.swa_full = false; // Prevent Gemma-2 / SWA models from allocating huge full-context KV buffers
 
-    auto *context = llama_init_from_model(g_model, ctx_params);
+    llama_context *context = nullptr;
+    int attempt_ctx = target_ctx;
+    while (attempt_ctx >= 512) {
+        ctx_params.n_ctx = attempt_ctx;
+        context = llama_init_from_model(g_model, ctx_params);
+        if (context != nullptr) {
+            break;
+        }
+        LOGw("%s: llama_init_from_model failed at n_ctx=%d, retrying smaller context", __func__, attempt_ctx);
+        if (attempt_ctx == 512) break;
+        attempt_ctx = std::max(512, attempt_ctx / 2);
+    }
     if (!context) {
-        LOGe("%s: llama_init_from_model returned null", __func__);
+        LOGe("%s: llama_init_from_model returned null even at minimum context", __func__);
         return 2;
     }
 

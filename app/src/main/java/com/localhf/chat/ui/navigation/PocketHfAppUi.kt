@@ -1,5 +1,9 @@
 package com.localhf.chat.ui.navigation
 
+import android.accounts.AccountManager
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -127,6 +131,25 @@ fun PocketHfAppUi(
     var showLiveDashboard by remember { mutableStateOf(false) }
     var showAuthDialog by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+
+    val googleAccountLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val email = res.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).orEmpty()
+            if (email.isNotBlank()) {
+                scope.launch {
+                    val user = app.userDashboardManager.signInWithGoogleAccount(email)
+                    authError = null
+                    showAuthDialog = false
+                    settingsViewModel.saveUserProfile(user.displayName, user.handle, appSettings.userBio, appSettings.userAvatarPath)
+                    snackbarHostState.showSnackbar("Signed in with Google: ${user.email}")
+                }
+            } else {
+                authError = "No Google account returned."
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -394,6 +417,13 @@ fun PocketHfAppUi(
                         }
                         .onFailure { authError = it.message }
                 }
+            },
+            onGoogleSignIn = {
+                val intent = AccountManager.newChooseAccountIntent(
+                    null, null, arrayOf("com.google"), null, null, null, null
+                )
+                runCatching { googleAccountLauncher.launch(intent) }
+                    .onFailure { authError = "Google account picker unavailable: ${it.message}" }
             },
             onContinueAsGuest = {
                 scope.launch {

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.localhf.chat.PocketHfApp
+import com.localhf.chat.data.cli.CliToolKind
 import com.localhf.chat.data.device.DeviceAccess
 import com.localhf.chat.data.device.DeviceAccessMode
 import com.localhf.chat.data.device.RootShell
@@ -28,6 +29,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     private val settingsStore = app.settingsDataStore
     private val privateSpace = app.privateSpaceManager
     private val gitHubManager = app.gitHubManager
+    private val cliBridge = app.cliBridgeManager
+
+    val cliLog: StateFlow<String> = cliBridge.cliLog
+    val isCliBusy: StateFlow<Boolean> = cliBridge.isBusy
+    val detectedCliBinaries: StateFlow<Map<CliToolKind, Boolean>> = cliBridge.detectedBinaries
 
     val installState: StateFlow<LinuxInstallState> = linuxManager.installState
     val installLogs: StateFlow<List<String>> = linuxManager.installLogs
@@ -291,6 +297,22 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         _userRepos.value = emptyList()
         _feedback.value = "GitHub profile disconnected"
     }
+
+    // ---- AntiGravity (agy) & OpenCode CLI Runners ----
+
+    fun detectCliTools() = viewModelScope.launch {
+        cliBridge.detectInstalled(_terminalMode.value)
+    }
+
+    fun runCliTool(tool: CliToolKind, args: String) = viewModelScope.launch {
+        cliBridge.runCliTool(tool, args, _terminalMode.value)
+    }
+
+    fun installCliTool(tool: CliToolKind) = viewModelScope.launch {
+        cliBridge.installCliTool(tool, _terminalMode.value)
+    }
+
+    fun clearCliLog() = cliBridge.clearLog()
 
     fun cloneRepoToWorkspace(input: String, branch: String? = null) = viewModelScope.launch {
         if (input.isBlank()) return@launch

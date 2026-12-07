@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Group
@@ -55,6 +58,7 @@ fun AuthOnboardingDialog(
     errorText: String?,
     onRegister: (name: String, handle: String, email: String, password: String) -> Unit,
     onLogin: (identifier: String, password: String) -> Unit,
+    onGoogleSignIn: () -> Unit,
     onContinueAsGuest: () -> Unit
 ) {
     val pColors = LocalPocketColors.current
@@ -69,6 +73,7 @@ fun AuthOnboardingDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -133,6 +138,15 @@ fun AuthOnboardingDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isSignUp) "Create Account & Enter" else "Log In")
+                }
+
+                OutlinedButton(
+                    onClick = onGoogleSignIn,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.AccountCircle, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Continue with Google")
                 }
 
                 TextButton(
