@@ -159,6 +159,7 @@ fun SettingsScreen(
     val isCliBusy by viewModel.isCliBusy.collectAsStateWithLifecycle()
     val pendingCliAuth by viewModel.pendingCliAuthPrompt.collectAsStateWithLifecycle()
     val activeAppIcon by viewModel.activeAppIcon.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val bridgeStatus by viewModel.bridgeStatus.collectAsStateWithLifecycle()
     val bridgeAuthUrl by viewModel.bridgeAuthUrl.collectAsStateWithLifecycle()
 
@@ -172,8 +173,6 @@ fun SettingsScreen(
             viewModel.clearBridgeAuthUrl()
         }
     }
-
-    val context = LocalContext.current
 
     val pColors = LocalPocketColors.current
     val snackbarHostState = remember { SnackbarHostState() }
