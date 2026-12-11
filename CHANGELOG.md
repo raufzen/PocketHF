@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.7.1-beta
+- **Beta release with APK assets**: GitHub Actions now uploads Debug and Release APKs to an existing release instead of skipping it, so this beta ships with installable APKs (not just source code).
+- **Hub protobuf improvements**: Better StartCascade/SendUserCascadeMessage handling.
+- **OAuth reliability**: Additional edge case handling for OpenCode provider, including `complete`/`failed` attempt states.
+- **CLI install reliability**: Enhanced AntiGravity CLI installation detection.
+- **Bridge stability fixes**: Session persistence and crash prevention.
+
 ## v1.7.0
 - **Multiple custom providers, no login required**: add any OpenAI-compatible endpoint (OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio, your own proxy) with its own name, Base URL and API key. PocketHF fetches `GET /models` and caches the whole catalog, so every one of those models appears in the chat picker — even after an app restart.
 - **One model picker for everything**: the new **Models & Engines** sheet searches across Local GGUF, Gemini, AntiGravity, Codex, Claude, OpenCode and every custom provider at once, with provider filters, model counts and per-provider Refresh.

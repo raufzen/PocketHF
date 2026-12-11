@@ -123,5 +123,6 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" artifacts/*.apk --title "PocketHF $TAG (Build ${{ env.APP_VCODE }})" --notes-file "$NOTES_FILE"
           else
-            echo "Release $TAG already exists; skipping."
+            echo "Release $TAG already exists; uploading APKs to it."
+            gh release upload "$TAG" artifacts/*.apk --clobber
           fi
