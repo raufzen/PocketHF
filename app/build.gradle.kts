@@ -14,8 +14,8 @@ android {
         applicationId = "com.localhf.chat"
         minSdk = 28
         targetSdk = 28
-        versionCode = 21
-        versionName = "1.7.0"
+        versionCode = 22
+        versionName = "7.1.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
