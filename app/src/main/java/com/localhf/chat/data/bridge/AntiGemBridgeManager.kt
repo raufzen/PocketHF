@@ -215,6 +215,7 @@ class AntiGemBridgeManager(
     fun restartBridge() {
         process?.destroyForcibly()
         process = null
+        hubCsrf = null
         _status.value = BridgeStatusInfo(state = BridgeState.STOPPED, message = "Restarting…")
         ensureStarted()
     }
@@ -290,6 +291,21 @@ class AntiGemBridgeManager(
         }
     }
 
+    @Volatile
+    private var hubCsrf: String? = null
+
+    /** The hub's CSRF value, from the bridge's own status. "true" is the bridge's own fallback. */
+    private suspend fun hubCsrfValue(): String {
+        hubCsrf?.let { return it }
+        val raw = callBridge("GET", "/api/status").getOrNull()
+        val token = raw?.let {
+            runCatching { JSONObject(it).optJSONObject("hub")?.optString("csrf_token", "") }.getOrNull()
+        }.orEmpty()
+        val value = token.ifBlank { "true" }
+        hubCsrf = value
+        return value
+    }
+
     /**
      * One call to the agy hub's LanguageServerService. The hub was patched by the bridge to accept the bridge's framed
      * header, and it talks protobuf (`application/proto`, Connect protocol).
@@ -300,23 +316,31 @@ class AntiGemBridgeManager(
         timeoutSec: Long = 90
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
-            val client = okHttpClient.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
-            val req = Request.Builder()
-                .url("http://127.0.0.1:$hubPort/exa.language_server_pb.LanguageServerService/$methodName")
-                .header("Content-Type", "application/proto")
-                .header("Connect-Protocol-Version", "1")
-                .header(authHeaderName(), "true")
-                .post(body.toRequestBody("application/proto".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val bytes = resp.body?.bytes() ?: ByteArray(0)
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException(
-                        "Hub $methodName HTTP ${resp.code}: ${bytes.toString(Charsets.UTF_8).take(300)}"
-                    )
+            var lastError: Throwable? = null
+            for (attempt in 0..1) {
+                val csrf = hubCsrfValue()
+                val client = okHttpClient.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
+                val req = Request.Builder()
+                    .url("http://127.0.0.1:$hubPort/exa.language_server_pb.LanguageServerService/$methodName")
+                    .header("Content-Type", "application/proto")
+                    .header("Connect-Protocol-Version", "1")
+                    .header(authHeaderName(), csrf)
+                    .post(body.toRequestBody("application/proto".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val bytes = resp.body?.bytes() ?: ByteArray(0)
+                    if (resp.isSuccessful) return@runCatching bytes
+                    val message = "Hub $methodName HTTP ${resp.code}: ${bytes.toString(Charsets.UTF_8).take(300)}"
+                    // a restarted hub has a new CSRF value: read it again once before giving up
+                    if ((resp.code == 401 || resp.code == 403) && attempt == 0) {
+                        hubCsrf = null
+                        lastError = IllegalStateException(message)
+                    } else {
+                        throw IllegalStateException(message)
+                    }
                 }
-                bytes
             }
+            throw lastError ?: IllegalStateException("Hub $methodName did not answer")
         }
     }
 
@@ -887,27 +911,24 @@ class AntiGemBridgeManager(
             .message(2, userItem)
             .varint(22, 1)
             .toByteArray()
+
+        // how many steps the chat already had: everything after that belongs to this prompt
+        val baseline = readAgySteps(cascadeId).size
         callHubProto("SendUserCascadeMessage", sendBody).getOrThrow()
 
         var emitted = ""
         var idle = 0
         repeat(240) {
             delay(500L)
-            val raw = callBridgeBytes(
-                "/api/agy/step?cascade=${URLEncoder.encode(cascadeId, "UTF-8")}&index=0"
-            ).getOrNull() ?: return@repeat
-            val steps = BridgeProto.messageAll(BridgeProto.parse(raw), 1)
-            if (steps.isEmpty()) {
+            val steps = readAgySteps(cascadeId)
+            val turn = if (steps.size > baseline) steps.subList(baseline, steps.size) else emptyList()
+            if (turn.isEmpty()) {
                 idle++
                 if (emitted.isNotBlank() && idle >= 10) return
                 return@repeat
             }
-
-            val texts = ArrayList<String>(steps.size)
-            var finished = false
-            for (step in steps) {
-                val type = BridgeProto.long(step, 1)
-                if (type == 2L) finished = true // CORTEX_STEP_TYPE_FINISH
+            val texts = ArrayList<String>(turn.size)
+            for (step in turn) {
                 val planner = BridgeProto.message(step, 20) ?: continue
                 val text = BridgeProto.string(planner, 8).ifBlank { BridgeProto.string(planner, 1) }
                 if (text.isNotBlank()) texts.add(text.trim())
@@ -920,11 +941,21 @@ class AntiGemBridgeManager(
                 moved = true
             }
             idle = if (moved) 0 else idle + 1
+            // FINISH is the trajectory's last step, so only the newest step marks this turn as done
+            val finished = BridgeProto.long(turn.last(), 1) == 2L
             if (finished && emitted.isNotBlank()) return
             if (emitted.isNotBlank() && idle >= 8) return
         }
         if (emitted.isBlank()) {
             throw IllegalStateException("AntiGravity did not return a response. Sign in with AntiGravity in Settings.")
         }
+    }
+
+    /** The trajectory steps of one agy chat, oldest first (the bridge answers the hub's protobuf). */
+    private suspend fun readAgySteps(cascadeId: String): List<List<BridgeProto.Field>> {
+        val raw = callBridgeBytes(
+            "/api/agy/step?cascade=${URLEncoder.encode(cascadeId, "UTF-8")}&index=0"
+        ).getOrNull() ?: return emptyList()
+        return BridgeProto.messageAll(BridgeProto.parse(raw), 1)
     }
 }
