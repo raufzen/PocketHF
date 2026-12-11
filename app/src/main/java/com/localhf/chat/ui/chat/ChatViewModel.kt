@@ -157,6 +157,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsStore.togglePinConversation(id) }
     }
 
+    /** Forgets the harness side of this chat (Codex thread, Claude/OpenCode session, AntiGravity cascade). */
+    fun resetBridgeContext() {
+        val id = _currentConversationId.value ?: return
+        app.antiGemBridgeManager.resetSession(id)
+    }
+
+    /** Restarts the bundled AntiGem Go bridge when a harness chat cannot start. */
+    fun restartBridge() {
+        app.antiGemBridgeManager.restartBridge()
+    }
+
     fun selectConversation(id: Long) {
         if (generationJob?.isActive == true) return
         voiceManager.stop()

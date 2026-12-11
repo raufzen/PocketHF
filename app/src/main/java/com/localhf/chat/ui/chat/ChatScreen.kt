@@ -567,6 +567,15 @@ fun ChatScreen(
                                         }
                                     )
                                     DropdownMenuItem(
+                                        text = { Text("Reset AI Context (Harness)") },
+                                        leadingIcon = { Icon(Icons.Default.Refresh, null) },
+                                        onClick = {
+                                            showChatOverflow = false
+                                            viewModel.resetBridgeContext()
+                                            scope.launch { snackbarHostState.showSnackbar("Harness context cleared for this chat") }
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Export Markdown (Share / Copy)") },
                                         leadingIcon = { Icon(Icons.Default.IosShare, null) },
                                         onClick = {
@@ -656,6 +665,38 @@ fun ChatScreen(
                                 modifier = Modifier.clickable { viewModel.toggleRawPromptMode() }
                             )
                         }
+                    }
+                }
+
+                // Bridge health: a harness chat that cannot start says why, and can be retried in place
+                val bridgeProvider = settings.activeProvider == AiProvider.ANTIGRAVITY ||
+                    settings.activeProvider == AiProvider.CODEX ||
+                    settings.activeProvider == AiProvider.CLAUDE ||
+                    settings.activeProvider == AiProvider.OPENCODE
+                val bridgeBroken = bridgeStatus.state == com.localhf.chat.data.bridge.BridgeState.UNAVAILABLE ||
+                    bridgeStatus.state == com.localhf.chat.data.bridge.BridgeState.ERROR
+                if (bridgeProvider && bridgeBroken) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(pColors.warning.copy(alpha = 0.12f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = bridgeStatus.message.ifBlank { "Harness bridge is not running" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pColors.warning,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Retry",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = pColors.primary,
+                            modifier = Modifier.clickable { viewModel.restartBridge() }
+                        )
                     }
                 }
 

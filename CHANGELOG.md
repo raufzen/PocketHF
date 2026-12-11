@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.6.0
+- **Harness chats that actually work, on the real protocol**:
+  - **AntiGravity (`agy`)**: PocketHF now speaks the hub's own protocol — `StartCascade` / `SendUserCascadeMessage` over Connect protobuf with the bridge's framed security header, then reads steps through the bridge's `/api/agy/step` and streams them into the chat. The old JSON calls could never answer (the hub is protobuf only).
+  - **Claude**: sessions use a real UUID (the bridge rejects any other id), the prompt carries a message `uuid`, streaming deltas are forwarded in order, the whole `assistant` block is only used when no delta arrived (no doubled answers), and a hard 5-minute cap reports a clear error instead of hanging.
+  - **OpenCode**: only this prompt's reply is streamed (an older turn is never repeated), and a lost session (OpenCode restarted) is recreated and the message resent once.
+  - **Codex**: a dropped thread/read reports that the harness lost the chat and starts a fresh thread on the next message instead of failing silently.
+- **Harness chats survive app restarts**: Codex thread, Claude session, OpenCode session and AntiGravity cascade ids are saved per conversation, so the next launch continues the same conversation instead of starting over.
+- **Reset AI Context** in the chat overflow menu: forgets the harness side of the current chat (Codex thread, Claude/OpenCode session, AntiGravity cascade) and starts clean on the next message.
+- **In-chat bridge health banner**: when a harness bridge is unavailable or failed, the chat says why and offers a one-tap **Retry** (restarts the bundled Go bridge).
+- **Prompt Enhance** no longer borrows a chat's context: each enhancement runs in its own throwaway harness session.
+
 ## v1.5.0
 - **Full AntiGem OAuth Logins for All 4 Harnesses**:
   - **AntiGravity (`agy`)**: Calls `POST /api/auth/start-login` and polls `/api/auth/login-url` (`loginUrl`) + `/api/agy/accounts` to sign in via Google OAuth in browser.

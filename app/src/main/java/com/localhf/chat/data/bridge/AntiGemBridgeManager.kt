@@ -7,12 +7,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -85,6 +87,30 @@ class AntiGemBridgeManager(
     private val codexThreads = ConcurrentHashMap<Long, String>()
     private val openCodeSessions = ConcurrentHashMap<Long, String>()
     private val agyCascades = ConcurrentHashMap<Long, String>()
+
+    /**
+     * A harness chat's own id for one PocketHF conversation, kept across app restarts so the harness still has the
+     * earlier turns. The maps cache it for the session; the prefs are the durable copy.
+     */
+    private fun storedSession(key: String, conversationId: Long, create: () -> String): String {
+        prefs.getString(key + "_" + conversationId, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        val fresh = create()
+        prefs.edit().putString(key + "_" + conversationId, fresh).apply()
+        return fresh
+    }
+
+    /** Drops every harness chat of one conversation, so its next message starts with a clean context. */
+    fun resetSession(conversationId: Long) {
+        codexThreads.remove(conversationId)
+        openCodeSessions.remove(conversationId)
+        agyCascades.remove(conversationId)
+        prefs.edit()
+            .remove("codex_thread_" + conversationId)
+            .remove("opencode_session_" + conversationId)
+            .remove("claude_session_" + conversationId)
+            .remove("agy_cascade_" + conversationId)
+            .apply()
+    }
 
     private fun getOrCreateToken(): String {
         val existing = prefs.getString("bridge_token", null)
@@ -235,21 +261,75 @@ class AntiGemBridgeManager(
         }
     }
 
-    private suspend fun callHub(methodName: String, jsonBody: String = "{}"): Result<String> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val client = okHttpClient.newBuilder().readTimeout(45, TimeUnit.SECONDS).build()
-                val req = Request.Builder()
-                    .url("http://127.0.0.1:$hubPort/exa.language_server_pb.LanguageServerService/$methodName")
-                    .post(jsonBody.toRequestBody("application/json".toMediaType()))
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val bodyStr = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw IllegalStateException("Hub HTTP ${resp.code}: $bodyStr")
-                    bodyStr
-                }
+    /** A bridge endpoint whose answer is bytes: the agy step reader answers protobuf, not JSON. */
+    private suspend fun callBridgeBytes(path: String): Result<ByteArray> = withContext(Dispatchers.IO) {
+        if (_status.value.state != BridgeState.RUNNING) {
+            ensureStarted()
+            repeat(24) {
+                if (_status.value.state == BridgeState.RUNNING) return@repeat
+                delay(250L)
             }
         }
+        if (_status.value.state != BridgeState.RUNNING) {
+            return@withContext Result.failure(IllegalStateException(_status.value.message))
+        }
+        runCatching {
+            val client = okHttpClient.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+            val req = Request.Builder()
+                .url("http://127.0.0.1:$bridgePort$path")
+                .header(authHeaderName(), "1")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.bytes() ?: ByteArray(0)
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("HTTP ${resp.code}: ${body.toString(Charsets.UTF_8).take(300)}")
+                }
+                body
+            }
+        }
+    }
+
+    /**
+     * One call to the agy hub's LanguageServerService. The hub was patched by the bridge to accept the bridge's framed
+     * header, and it talks protobuf (`application/proto`, Connect protocol).
+     */
+    private suspend fun callHubProto(
+        methodName: String,
+        body: ByteArray,
+        timeoutSec: Long = 90
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            val client = okHttpClient.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
+            val req = Request.Builder()
+                .url("http://127.0.0.1:$hubPort/exa.language_server_pb.LanguageServerService/$methodName")
+                .header("Content-Type", "application/proto")
+                .header("Connect-Protocol-Version", "1")
+                .header(authHeaderName(), "true")
+                .post(body.toRequestBody("application/proto".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(
+                        "Hub $methodName HTTP ${resp.code}: ${bytes.toString(Charsets.UTF_8).take(300)}"
+                    )
+                }
+                bytes
+            }
+        }
+    }
+
+    /** Starts the bridge if it is not up and waits for it. */
+    private suspend fun awaitBridge(): Boolean {
+        if (_status.value.state == BridgeState.RUNNING) return true
+        ensureStarted()
+        repeat(24) {
+            if (_status.value.state == BridgeState.RUNNING) return true
+            delay(250L)
+        }
+        return _status.value.state == BridgeState.RUNNING
+    }
 
     suspend fun refreshAllStatuses() {
         refreshAgyAccounts()
@@ -515,10 +595,22 @@ class AntiGemBridgeManager(
         onChunk: suspend (String) -> Unit
     ) {
         callBridge("POST", "/api/opencode/start", "{}").getOrThrow()
-        val sessionId = openCodeSessions.getOrPut(conversationId) {
-            val sid = "pockethf_$conversationId"
+        var sessionId = openCodeSessions[conversationId]
+            ?: storedSession("opencode_session", conversationId) { "pockethf_$conversationId" }
+                .also { openCodeSessions[conversationId] = it }
+        var created = prefs.getBoolean("opencode_created_" + sessionId, false)
+
+        suspend fun ensureSession(forceNew: Boolean) {
+            if (created && !forceNew) return
+            if (forceNew) {
+                openCodeSessions.remove(conversationId)
+                prefs.edit().remove("opencode_created_" + sessionId).apply()
+                sessionId = "pockethf_${conversationId}_${System.currentTimeMillis().toString(36)}"
+                prefs.edit().putString("opencode_session_$conversationId", sessionId).apply()
+                openCodeSessions[conversationId] = sessionId
+            }
             val createBody = JSONObject().apply {
-                put("id", sid)
+                put("id", sessionId)
                 if (modelId.contains("/")) {
                     val parts = modelId.split("/", limit = 2)
                     put("model", JSONObject().apply {
@@ -527,44 +619,64 @@ class AntiGemBridgeManager(
                     })
                 }
             }.toString()
-            callBridge("POST", "/api/opencode/x/session", createBody)
-            sid
+            callBridge("POST", "/api/opencode/x/session", createBody).getOrThrow()
+            prefs.edit().putBoolean("opencode_created_" + sessionId, true).apply()
+            created = true
         }
+
+        ensureSession(false)
         val msgId = "msg_${UUID.randomUUID().toString().take(12)}"
         val promptBody = JSONObject().apply {
             put("id", msgId)
             put("text", promptText)
         }.toString()
-        callBridge("POST", "/api/opencode/x/session/$sessionId/prompt", promptBody, timeoutSec = 120).getOrThrow()
+        val sentAt = System.currentTimeMillis()
+        val sent = callBridge("POST", "/api/opencode/x/session/$sessionId/prompt", promptBody, timeoutSec = 120)
+        if (sent.isFailure) {
+            // the OpenCode server was restarted (or its sessions were cleared): start a fresh one and send again
+            ensureSession(true)
+            callBridge("POST", "/api/opencode/x/session/$sessionId/prompt", promptBody, timeoutSec = 120).getOrThrow()
+        }
 
         var emitted = ""
-        repeat(160) {
+        var idle = 0
+        repeat(240) {
             delay(500L)
-            val raw = callBridge("GET", "/api/opencode/x/session/$sessionId/message?limit=10&order=desc").getOrNull() ?: return@repeat
-            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@repeat
-            val arr = root.optJSONArray("data") ?: return@repeat
+            val raw = callBridge("GET", "/api/opencode/x/session/$sessionId/message?limit=20&order=desc").getOrNull()
+            val arr = raw?.let { runCatching { JSONObject(it).optJSONArray("data") }.getOrNull() }
+            if (arr == null) {
+                idle++
+                if (emitted.isNotBlank() && idle >= 6) return
+                return@repeat
+            }
+            var moved = false
             for (i in 0 until arr.length()) {
                 val msg = arr.optJSONObject(i) ?: continue
                 val info = msg.optJSONObject("info") ?: msg
                 if (info.optString("role") != "assistant") continue
+                // only this prompt's reply: not the previous turn's, which a fresh list would otherwise repeat
+                val created = info.optJSONObject("time")?.optLong("created", 0L) ?: 0L
+                val parent = info.optString("parentID", "")
+                if (parent != msgId && (created <= 0L || created < sentAt - 3000L)) continue
                 val parts = msg.optJSONArray("parts") ?: JSONArray()
                 val textSb = StringBuilder()
                 for (p in 0 until parts.length()) {
                     val part = parts.optJSONObject(p) ?: continue
-                    if (part.optString("type") == "text") {
-                        textSb.append(part.optString("text", ""))
-                    }
+                    if (part.optString("type") == "text") textSb.append(part.optString("text", ""))
                 }
                 val full = textSb.toString()
                 if (full.length > emitted.length && full.startsWith(emitted)) {
                     onChunk(full.substring(emitted.length))
                     emitted = full
+                    moved = true
                 }
                 val completed = info.optJSONObject("time")?.optLong("completed", 0L) ?: 0L
                 val finish = info.optString("finish", "")
-                if (completed > 0L || finish.isNotBlank()) return
+                if (emitted.isNotBlank() && (completed > 0L || finish.isNotBlank())) return
                 break
             }
+            idle = if (moved) 0 else idle + 1
+            if (emitted.isNotBlank() && idle >= 8) return
         }
         if (emitted.isBlank()) throw IllegalStateException("OpenCode did not return a response. Make sure an OpenCode provider is signed in.")
     }
@@ -576,13 +688,17 @@ class AntiGemBridgeManager(
         onChunk: suspend (String) -> Unit
     ) {
         callBridge("POST", "/api/codex/start", "{}").getOrThrow()
-        val threadId = codexThreads[conversationId] ?: run {
-            val startRaw = callBridge("POST", "/api/codex/rpc", """{"method":"thread/start","params":{}}""").getOrThrow()
-            val tid = JSONObject(startRaw).optJSONObject("result")?.optJSONObject("thread")?.optString("id").orEmpty()
-            if (tid.isBlank()) throw IllegalStateException("Codex thread/start failed: $startRaw")
-            codexThreads[conversationId] = tid
-            tid
-        }
+        val threadId = codexThreads[conversationId]
+            ?: prefs.getString("codex_thread_$conversationId", null)?.takeIf { it.isNotBlank() }
+                ?.also { codexThreads[conversationId] = it }
+            ?: run {
+                val startRaw = callBridge("POST", "/api/codex/rpc", """{"method":"thread/start","params":{}}""").getOrThrow()
+                val tid = JSONObject(startRaw).optJSONObject("result")?.optJSONObject("thread")?.optString("id").orEmpty()
+                if (tid.isBlank()) throw IllegalStateException("Codex thread/start failed: $startRaw")
+                codexThreads[conversationId] = tid
+                prefs.edit().putString("codex_thread_$conversationId", tid).apply()
+                tid
+            }
 
         val turnParams = JSONObject().apply {
             put("threadId", threadId)
@@ -601,6 +717,7 @@ class AntiGemBridgeManager(
         callBridge("POST", "/api/codex/rpc", rpcReq, timeoutSec = 90).getOrThrow()
 
         var emitted = ""
+        var lostReads = 0
         repeat(160) {
             delay(500L)
             val readRaw = callBridge(
@@ -610,7 +727,18 @@ class AntiGemBridgeManager(
                     put("method", "thread/read")
                     put("params", JSONObject().put("threadId", threadId))
                 }.toString()
-            ).getOrNull() ?: return@repeat
+            ).getOrNull()
+            if (readRaw == null) {
+                lostReads++
+                if (lostReads >= 10 && emitted.isBlank()) {
+                    // the app-server restarted and forgot the thread: the next message starts a new one
+                    codexThreads.remove(conversationId)
+                    prefs.edit().remove("codex_thread_$conversationId").apply()
+                    throw IllegalStateException("Codex lost this chat (the harness restarted). Send the message again to start a new thread.")
+                }
+                return@repeat
+            }
+            lostReads = 0
             val thread = runCatching { JSONObject(readRaw).optJSONObject("result")?.optJSONObject("thread") }.getOrNull() ?: return@repeat
             val turns = thread.optJSONArray("turns") ?: return@repeat
             if (turns.length() == 0) return@repeat
@@ -640,9 +768,14 @@ class AntiGemBridgeManager(
         modelId: String,
         onChunk: suspend (String) -> Unit
     ) {
-        if (_status.value.state != BridgeState.RUNNING) ensureStarted()
+        if (!awaitBridge()) throw IllegalStateException(_status.value.message)
+        // the bridge only accepts a UUID as a session id; one per PocketHF conversation, kept across restarts
+        val sid = storedSession("claude_session", conversationId) { UUID.randomUUID().toString() }
         val done = CompletableDeferred<Unit>()
-        val sid = "pockethf_claude_$conversationId"
+        val chunks = Channel<String>(Channel.UNLIMITED)
+        val pump = scope.launch {
+            for (chunk in chunks) onChunk(chunk)
+        }
         val url = buildString {
             append("ws://127.0.0.1:$bridgePort/api/claude/session?id=")
             append(URLEncoder.encode(sid, "UTF-8"))
@@ -650,13 +783,16 @@ class AntiGemBridgeManager(
             if (modelId.isNotBlank()) {
                 append("&model=").append(URLEncoder.encode(modelId, "UTF-8"))
             }
+            append("&permission_mode=bypassPermissions")
         }
         val req = Request.Builder().url(url).header(authHeaderName(), "1").build()
-        val wsClient = okHttpClient.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+        val wsClient = okHttpClient.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+        var sawDelta = false
         val ws = wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val frame = JSONObject().apply {
                     put("type", "user")
+                    put("uuid", UUID.randomUUID().toString())
                     put("message", JSONObject().apply {
                         put("role", "user")
                         put("content", JSONArray().apply {
@@ -676,21 +812,24 @@ class AntiGemBridgeManager(
                     "stream_event" -> {
                         val delta = obj.optJSONObject("event")?.optJSONObject("delta")
                         val chunk = delta?.optString("text", "").orEmpty()
-                        if (chunk.isNotEmpty()) scope.launch { onChunk(chunk) }
+                        if (chunk.isNotEmpty()) {
+                            sawDelta = true
+                            chunks.trySend(chunk)
+                        }
                     }
                     "assistant" -> {
+                        // the same text again, whole, after its deltas: only used when no delta came through
+                        if (sawDelta) return
                         val content = obj.optJSONObject("message")?.optJSONArray("content") ?: return
                         for (i in 0 until content.length()) {
                             val block = content.optJSONObject(i) ?: continue
                             if (block.optString("type") == "text") {
                                 val t = block.optString("text", "")
-                                if (t.isNotEmpty()) scope.launch { onChunk(t) }
+                                if (t.isNotEmpty()) chunks.trySend(t)
                             }
                         }
                     }
-                    "result" -> {
-                        if (!done.isCompleted) done.complete(Unit)
-                    }
+                    "result" -> if (!done.isCompleted) done.complete(Unit)
                     "error" -> {
                         val msg = obj.optString("error", "Claude session error")
                         if (!done.isCompleted) done.completeExceptionally(IllegalStateException(msg))
@@ -707,9 +846,13 @@ class AntiGemBridgeManager(
             }
         })
         try {
-            done.await()
+            withTimeout(300_000L) { done.await() }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException("Claude took too long to answer. Sign in with Claude in Settings and try again.")
         } finally {
             ws.close(1000, null)
+            chunks.close()
+            pump.join()
         }
     }
 
@@ -718,41 +861,70 @@ class AntiGemBridgeManager(
         promptText: String,
         onChunk: suspend (String) -> Unit
     ) {
-        if (_status.value.state != BridgeState.RUNNING) ensureStarted()
-        val cascadeId = agyCascades[conversationId] ?: run {
-            val startRaw = callHub("StartCascade", "{}").getOrThrow()
-            val cid = JSONObject(startRaw).optString("cascadeId", "")
-            if (cid.isBlank()) throw IllegalStateException("AntiGravity StartCascade failed: $startRaw")
-            agyCascades[conversationId] = cid
-            cid
-        }
-        val sendBody = JSONObject().apply {
-            put("cascadeId", cascadeId)
-            put("items", JSONArray().apply {
-                put(JSONObject().put("text", promptText))
-            })
-        }.toString()
-        callHub("SendUserCascadeMessage", sendBody).getOrThrow()
+        if (!awaitBridge()) throw IllegalStateException(_status.value.message)
+
+        val cascadeId = agyCascades[conversationId]
+            ?: prefs.getString("agy_cascade_$conversationId", null)?.takeIf { it.isNotBlank() }
+                ?.also { agyCascades[conversationId] = it }
+            ?: run {
+                // StartCascadeRequest: cascade_id (7), source (4) = CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT
+                val wanted = UUID.randomUUID().toString()
+                val body = BridgeProto.Writer()
+                    .string(7, wanted)
+                    .varint(4, 1)
+                    .toByteArray()
+                val reply = callHubProto("StartCascade", body).getOrThrow()
+                val started = BridgeProto.string(BridgeProto.parse(reply), 1).ifBlank { wanted }
+                agyCascades[conversationId] = started
+                prefs.edit().putString("agy_cascade_$conversationId", started).apply()
+                started
+            }
+
+        // SendUserCascadeMessageRequest: cascade_id (1), items (2), delivery_strategy (22) = NEXT_INVOCATION
+        val userItem = BridgeProto.Writer().string(1, promptText).toByteArray()
+        val sendBody = BridgeProto.Writer()
+            .string(1, cascadeId)
+            .message(2, userItem)
+            .varint(22, 1)
+            .toByteArray()
+        callHubProto("SendUserCascadeMessage", sendBody).getOrThrow()
 
         var emitted = ""
-        repeat(160) {
+        var idle = 0
+        repeat(240) {
             delay(500L)
-            val stepsRaw = callBridge("GET", "/api/agy/step?cascade=${URLEncoder.encode(cascadeId, "UTF-8")}&index=0").getOrNull()
-                ?: return@repeat
-            val steps = runCatching { JSONObject(stepsRaw).optJSONArray("steps") }.getOrNull() ?: return@repeat
-            for (i in steps.length() - 1 downTo 0) {
-                val step = steps.optJSONObject(i) ?: continue
-                val planner = step.optJSONObject("plannerResponse") ?: continue
-                val resp = planner.optString("modifiedResponse", "").ifBlank { planner.optString("response", "") }
-                if (resp.length > emitted.length && resp.startsWith(emitted)) {
-                    onChunk(resp.substring(emitted.length))
-                    emitted = resp
-                }
-                val status = step.optString("status", "")
-                if (status.contains("DONE", true) || status.contains("ERROR", true)) return
-                break
+            val raw = callBridgeBytes(
+                "/api/agy/step?cascade=${URLEncoder.encode(cascadeId, "UTF-8")}&index=0"
+            ).getOrNull() ?: return@repeat
+            val steps = BridgeProto.messageAll(BridgeProto.parse(raw), 1)
+            if (steps.isEmpty()) {
+                idle++
+                if (emitted.isNotBlank() && idle >= 10) return
+                return@repeat
             }
+
+            val texts = ArrayList<String>(steps.size)
+            var finished = false
+            for (step in steps) {
+                val type = BridgeProto.long(step, 1)
+                if (type == 2L) finished = true // CORTEX_STEP_TYPE_FINISH
+                val planner = BridgeProto.message(step, 20) ?: continue
+                val text = BridgeProto.string(planner, 8).ifBlank { BridgeProto.string(planner, 1) }
+                if (text.isNotBlank()) texts.add(text.trim())
+            }
+            val full = texts.joinToString("\n\n")
+            var moved = false
+            if (full.length > emitted.length && full.startsWith(emitted)) {
+                onChunk(full.substring(emitted.length))
+                emitted = full
+                moved = true
+            }
+            idle = if (moved) 0 else idle + 1
+            if (finished && emitted.isNotBlank()) return
+            if (emitted.isNotBlank() && idle >= 8) return
         }
-        if (emitted.isBlank()) throw IllegalStateException("AntiGravity Hub did not return a response. Sign in with AntiGravity in Settings.")
+        if (emitted.isBlank()) {
+            throw IllegalStateException("AntiGravity did not return a response. Sign in with AntiGravity in Settings.")
+        }
     }
 }

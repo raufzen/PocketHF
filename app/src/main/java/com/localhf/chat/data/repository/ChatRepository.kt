@@ -581,9 +581,11 @@ class ChatRepository(
         val sys = "You rewrite user prompts to be clearer, better structured, and actionable. Return ONLY the improved prompt text."
         val reqPrompt = "Improve this prompt without changing its goal:\n\n$trimmed"
         val sb = StringBuilder()
+        // one-off helper turn: its own harness session, so it never mixes into a chat's context
+        val helperSessionId = -System.currentTimeMillis()
         runCatching {
             when (prefs.activeProvider) {
-                AiProvider.ANTIGRAVITY -> antiGemBridgeManager.sendAntiGravityPrompt(-1L, reqPrompt) { sb.append(it) }
+                AiProvider.ANTIGRAVITY -> antiGemBridgeManager.sendAntiGravityPrompt(helperSessionId, reqPrompt) { sb.append(it) }
                 AiProvider.GEMINI -> if (prefs.geminiApiKeys.isNotEmpty() && prefs.activeGeminiModel.isNotBlank()) {
                     streamGeminiWithKeyRotation(prefs, sys, emptyList(), reqPrompt, null, null) { sb.append(it) }
                 }
@@ -599,6 +601,7 @@ class ChatRepository(
                 AiProvider.LOCAL -> {}
             }
         }
+        antiGemBridgeManager.resetSession(helperSessionId)
         val enhanced = sb.toString().trim()
         return enhanced.ifBlank {
             "$trimmed\n\nPlease break down the answer step by step with concrete examples."
