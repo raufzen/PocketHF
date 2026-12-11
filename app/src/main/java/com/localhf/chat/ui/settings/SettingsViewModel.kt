@@ -26,6 +26,7 @@ import com.localhf.chat.data.device.ShizukuShell
 import com.localhf.chat.data.local.AgentMemoryItem
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
+import com.localhf.chat.data.local.CustomProviderConfig
 import com.localhf.chat.data.local.CustomSlashCommand
 import com.localhf.chat.data.local.PromptTemplate
 import com.localhf.chat.data.local.TtsEngine
@@ -237,7 +238,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val prompt = _bridgeOAuthPrompt.value ?: return@launch
         val intId = prompt.integrationId ?: return@launch
         val attemptId = prompt.loginId ?: return@launch
-        app.antiGemBridgeManager.completeOpenCodeOAuth(intId, attemptId, code.trim())
+        val input = code.trim()
+        val result = if (input.startsWith("http://", true) || input.startsWith("https://", true)) {
+            app.antiGemBridgeManager.forwardOpenCodeOAuthCallback(input)
+        } else {
+            app.antiGemBridgeManager.completeOpenCodeOAuth(intId, attemptId, input)
+        }
+        result
             .onSuccess {
                 _bridgeOAuthPrompt.value = null
                 _geminiFeedback.value = "OpenCode OAuth connected!"
@@ -492,8 +499,78 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun saveUserProfile(name: String, handle: String, bio: String, avatarPath: String) = viewModelScope.launch {
-        settingsStore.setUserProfile(name, handle, bio, avatarPath)
+    /**
+     * Adds or edits a user's OpenAI-compatible endpoint and fetches its model catalog.
+     * Everything the endpoint returns is cached, so the chat model picker lists every model.
+     */
+    fun saveCustomProvider(id: String?, name: String, baseUrl: String, apiKey: String) {
+        viewModelScope.launch {
+            val providerId = id?.takeIf { it.isNotBlank() }
+                ?: "custom_${UUID.randomUUID().toString().take(8)}"
+            val existing = settingsStore.settingsFlow.first().customProviders.firstOrNull { it.id == providerId }
+            val cleanName = name.trim().ifBlank { "Custom Provider" }
+            val cleanUrl = baseUrl.trim().trimEnd('/')
+            if (cleanUrl.isBlank()) {
+                _geminiFeedback.value = "Add a Base URL (for example https://openrouter.ai/api/v1)."
+                return@launch
+            }
+            settingsStore.upsertCustomProvider(
+                CustomProviderConfig(
+                    id = providerId,
+                    name = cleanName,
+                    baseUrl = cleanUrl,
+                    apiKey = apiKey.trim(),
+                    models = existing?.models.orEmpty()
+                )
+            )
+            _geminiLoading.value = true
+            try {
+                val models = repository.refreshCustomModels(providerId)
+                settingsStore.selectCustomModel(
+                    providerId = providerId,
+                    modelId = settingsStore.settingsFlow.first()
+                        .customProviders.firstOrNull { it.id == providerId }
+                        ?.models?.firstOrNull()?.id.orEmpty(),
+                    activate = false
+                )
+                _geminiFeedback.value = if (models.isNotEmpty()) {
+                    "$cleanName saved • ${models.size} models available in the picker"
+                } else {
+                    "$cleanName saved, but it returned no models. Check the Base URL."
+                }
+            } catch (t: Throwable) {
+                _geminiFeedback.value = "$cleanName saved, model fetch notice: ${t.message}"
+            } finally {
+                _geminiLoading.value = false
+            }
+        }
+    }
+
+    fun deleteCustomProvider(id: String) = viewModelScope.launch {
+        settingsStore.removeCustomProvider(id)
+        _geminiFeedback.value = "Custom provider removed"
+    }
+
+    fun refreshCustomProviderModels(id: String) = viewModelScope.launch {
+        _geminiLoading.value = true
+        try {
+            val models = repository.refreshCustomModels(id)
+            _geminiFeedback.value = "${models.size} models loaded"
+        } catch (t: Throwable) {
+            _geminiFeedback.value = t.message ?: "Could not fetch models"
+        } finally {
+            _geminiLoading.value = false
+        }
+    }
+
+    fun useCustomProvider(id: String) = viewModelScope.launch {
+        val provider = settingsStore.settingsFlow.first().customProviders.firstOrNull { it.id == id } ?: return@launch
+        val model = provider.models.firstOrNull()?.id.orEmpty()
+        settingsStore.selectCustomModel(id, model, activate = true)
+        _geminiFeedback.value = "Chatting with ${provider.name}"
+    }
+
+    fun saveUserProfile(name: String, handle: String, bio: String, avatarPath: String) = viewModelScope.launch {        settingsStore.setUserProfile(name, handle, bio, avatarPath)
         _geminiFeedback.value = "Profile saved"
     }
 

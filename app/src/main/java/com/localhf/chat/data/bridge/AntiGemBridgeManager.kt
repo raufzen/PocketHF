@@ -53,7 +53,12 @@ data class BridgeOAuthResult(
     val userCode: String? = null,
     val loginId: String? = null,
     val integrationId: String? = null,
-    val message: String = ""
+    val message: String = "",
+    /** "auto" finishes by itself; "code" asks the user to paste a code back. */
+    val mode: String = "auto",
+    val paste: Boolean = false,
+    /** The provider redirects to 127.0.0.1/localhost, so the browser address may need forwarding. */
+    val returnsToLoopback: Boolean = false
 )
 
 data class OpenCodeOAuthOption(
@@ -425,34 +430,69 @@ class AntiGemBridgeManager(
         }
     }
 
-    // ------------------------------------------------------------------ OAuth Logins (matching AntiGem)
+    // ------------------------------------------------------------------ OAuth Logins
+
+    /** Polls a CLI status endpoint until the bridge reports it installed (or gives up). */
+    private suspend fun awaitCliInstalled(statusPath: String, attempts: Int = 45): Boolean {
+        repeat(attempts) {
+            val st = callBridge("GET", statusPath).getOrNull()
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (st?.optBoolean("installed", false) == true) return true
+            delay(1000L)
+        }
+        return false
+    }
+
+    /** A device/verification code sits inside the instructions text or the URL query. */
+    private fun extractUserCode(instructions: String, url: String): String? {
+        Regex("([A-Z0-9]{4,8}-[A-Z0-9]{4,8})").find(instructions)?.value?.let { return it }
+        runCatching {
+            java.net.URI(url).query?.split("&")?.forEach { part ->
+                val key = part.substringBefore("=", "")
+                if (key == "user_code" || key == "code") {
+                    return part.substringAfter("=", "").takeIf { it.isNotBlank() }
+                }
+            }
+        }
+        return null
+    }
 
     suspend fun startAntiGravityOAuth(): Result<BridgeOAuthResult> {
         val cli = callBridge("GET", "/api/agy/cli").getOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (cli?.optBoolean("installed", false) != true) {
-            callBridge("POST", "/api/agy/cli/install", "{}", timeoutSec = 120)
+            val install = callBridge("POST", "/api/agy/cli/install", "{}", timeoutSec = 120)
+            if (install.isFailure && awaitCliInstalled("/api/agy/cli", attempts = 3).not()) {
+                return Result.failure(
+                    IllegalStateException("AntiGravity CLI could not be installed: ${install.exceptionOrNull()?.message}")
+                )
+            }
+            awaitCliInstalled("/api/agy/cli")
         }
-        // Trigger Hub login URL generation first
+        // Make sure the hub is alive: the login URL comes from the hub process, not from the CLI.
         callBridge("POST", "/api/auth/start-login", "{}")
 
         var loginUrl = ""
-        repeat(24) {
+        for (attempt in 0 until 60) {
             val raw = callBridge("GET", "/api/auth/login-url").getOrNull().orEmpty()
             val obj = runCatching { JSONObject(raw) }.getOrNull()
             val candidate = obj?.optString("loginUrl", "").orEmpty()
                 .ifBlank { obj?.optString("url", "").orEmpty() }
             if (candidate.startsWith("http")) {
                 loginUrl = candidate
-                return@repeat
+                break
             }
-            delay(350L)
+            delay(500L)
         }
         if (loginUrl.isBlank()) {
-            return Result.failure(IllegalStateException("AntiGravity Hub did not return a loginUrl yet. Wait a moment and retry."))
+            return Result.failure(
+                IllegalStateException(
+                    "AntiGravity Hub did not produce a login link. Restart the bridge from Settings → Providers, then try again."
+                )
+            )
         }
         _status.value = _status.value.copy(lastAuthUrl = loginUrl)
         scope.launch {
-            repeat(30) {
+            repeat(60) {
                 delay(2000L)
                 refreshAgyAccounts()
                 if (_status.value.agyAccountsSummary.isNotBlank() &&
@@ -460,17 +500,26 @@ class AntiGemBridgeManager(
                 ) return@launch
             }
         }
-        return Result.success(BridgeOAuthResult(tool = "agy", url = loginUrl, message = "Complete Google sign-in in browser."))
+        return Result.success(
+            BridgeOAuthResult(
+                tool = "agy",
+                url = loginUrl,
+                message = "Finish the Google sign-in in your browser, then come back. This dialog closes by itself."
+            )
+        )
     }
 
     suspend fun startCodexOAuth(): Result<BridgeOAuthResult> {
         val st = callBridge("GET", "/api/codex/status").getOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (st?.optBoolean("installed", false) != true) {
-            callBridge("POST", "/api/codex/cli/install", "{}", timeoutSec = 120)
-            repeat(45) {
-                delay(1500L)
-                val poll = callBridge("GET", "/api/codex/status").getOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (poll?.optBoolean("installed", false) == true) return@repeat
+            val install = callBridge("POST", "/api/codex/cli/install", "{}", timeoutSec = 120)
+            if (install.isFailure && !awaitCliInstalled("/api/codex/status", attempts = 3)) {
+                return Result.failure(
+                    IllegalStateException("Codex CLI could not be installed: ${install.exceptionOrNull()?.message}")
+                )
+            }
+            if (!awaitCliInstalled("/api/codex/status")) {
+                return Result.failure(IllegalStateException("Codex CLI is still installing. Try again in a minute."))
             }
         }
         callBridge("POST", "/api/codex/start", "{}")
@@ -504,11 +553,14 @@ class AntiGemBridgeManager(
     suspend fun listOpenCodeOAuthOptions(): Result<List<OpenCodeOAuthOption>> {
         val st = callBridge("GET", "/api/opencode/status").getOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (st?.optBoolean("installed", false) != true) {
-            callBridge("POST", "/api/opencode/cli/install", "{}", timeoutSec = 120)
-            repeat(45) {
-                delay(1500L)
-                val poll = callBridge("GET", "/api/opencode/status").getOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (poll?.optBoolean("installed", false) == true) return@repeat
+            val install = callBridge("POST", "/api/opencode/cli/install", "{}", timeoutSec = 120)
+            if (install.isFailure && !awaitCliInstalled("/api/opencode/status", attempts = 3)) {
+                return Result.failure(
+                    IllegalStateException("OpenCode CLI could not be installed: ${install.exceptionOrNull()?.message}")
+                )
+            }
+            if (!awaitCliInstalled("/api/opencode/status")) {
+                return Result.failure(IllegalStateException("OpenCode is still installing. Try again in a minute."))
             }
         }
         callBridge("POST", "/api/opencode/start", "{}")
@@ -539,6 +591,7 @@ class AntiGemBridgeManager(
     }
 
     suspend fun startOpenCodeOAuth(integrationId: String, methodId: String): Result<BridgeOAuthResult> {
+        callBridge("POST", "/api/opencode/start", "{}")
         val body = JSONObject().apply {
             put("methodID", methodId)
             put("label", "PocketHF")
@@ -547,20 +600,39 @@ class AntiGemBridgeManager(
             val obj = JSONObject(raw)
             val data = obj.optJSONObject("data") ?: obj
             val url = data.optString("url", "").ifBlank { data.optString("verification_uri", "") }
-            val code = data.optString("user_code", "").ifBlank { data.optString("code", "") }.ifBlank { null }
+            val instructions = data.optString("instructions", "")
+            val code = data.optString("user_code", "")
+                .ifBlank { extractUserCode(instructions, url).orEmpty() }
+                .ifBlank { data.optString("code", "") }
+                .ifBlank { null }
             val attemptId = data.optString("attemptID", "").ifBlank { data.optString("id", "") }.ifBlank { null }
+            val mode = data.optString("mode", "auto").ifBlank { "auto" }
+            val paste = data.optBoolean("paste", false) || mode == "code"
+            val redirectUri = data.optString("redirect_uri", "")
+                .ifBlank { runCatching { java.net.URI(url).query.orEmpty() }.getOrDefault("") }
+            val returnsToLoopback = listOf("127.0.0.1", "localhost", "::1").any {
+                redirectUri.contains(it, ignoreCase = true)
+            }
             if (url.isBlank()) throw IllegalStateException("OpenCode OAuth did not return a URL: $raw")
             _status.value = _status.value.copy(lastAuthUrl = url)
             if (attemptId != null) {
                 scope.launch {
-                    repeat(30) {
+                    repeat(60) {
                         delay(2000L)
                         val stRaw = callBridge("GET", "/api/opencode/x/integration/$integrationId/connect/oauth/$attemptId").getOrNull()
                         val stObj = stRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
-                        val statusStr = stObj?.optJSONObject("data")?.optString("status") ?: stObj?.optString("status").orEmpty()
-                        if (statusStr == "connected" || statusStr == "completed" || statusStr == "succeeded") {
-                            refreshOpenCodeStatus()
-                            return@launch
+                        val stData = stObj?.optJSONObject("data") ?: stObj
+                        when (stData?.optString("status")) {
+                            "complete" -> {
+                                refreshOpenCodeStatus()
+                                return@launch
+                            }
+                            "failed" -> {
+                                _status.value = _status.value.copy(
+                                    openCodeAccountSummary = stData.optString("message").ifBlank { "Sign-in failed" }
+                                )
+                                return@launch
+                            }
                         }
                     }
                 }
@@ -571,7 +643,14 @@ class AntiGemBridgeManager(
                 userCode = code,
                 loginId = attemptId,
                 integrationId = integrationId,
-                message = "Complete OpenCode OAuth in browser"
+                message = instructions.ifBlank {
+                    if (code != null) "Open the link and enter the code shown above."
+                    else if (returnsToLoopback) "Sign in, then paste the address the browser lands on if the page cannot load."
+                    else "Finish the sign-in in your browser; this dialog can be closed once connected."
+                },
+                mode = mode,
+                paste = paste,
+                returnsToLoopback = returnsToLoopback
             )
         }
     }
@@ -583,14 +662,28 @@ class AntiGemBridgeManager(
             .also { if (it.isSuccess) refreshOpenCodeStatus() }
     }
 
+    suspend fun forwardOpenCodeOAuthCallback(callbackUrl: String): Result<Unit> {
+        val body = JSONObject().apply { put("url", callbackUrl.trim()) }.toString()
+        return callBridge("POST", "/api/opencode/oauth-callback", body).mapCatching { raw ->
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            if (obj?.optBoolean("success", false) == false) {
+                throw IllegalStateException(obj.optString("error").ifBlank { "The sign-in callback was rejected." })
+            }
+            Unit
+        }.also { if (it.isSuccess) refreshOpenCodeStatus() }
+    }
+
     suspend fun startClaudeOAuth(): Result<BridgeOAuthResult> {
         val st = callBridge("GET", "/api/claude/status").getOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (st?.optBoolean("installed", false) != true) {
-            callBridge("POST", "/api/claude/cli/install", "{}", timeoutSec = 120)
-            repeat(45) {
-                delay(1500L)
-                val poll = callBridge("GET", "/api/claude/status").getOrNull()?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (poll?.optBoolean("installed", false) == true) return@repeat
+            val install = callBridge("POST", "/api/claude/cli/install", "{}", timeoutSec = 120)
+            if (install.isFailure && !awaitCliInstalled("/api/claude/status", attempts = 3)) {
+                return Result.failure(
+                    IllegalStateException("Claude CLI could not be installed: ${install.exceptionOrNull()?.message}")
+                )
+            }
+            if (!awaitCliInstalled("/api/claude/status")) {
+                return Result.failure(IllegalStateException("Claude CLI is still installing. Try again in a minute."))
             }
         }
         return callBridge("POST", "/api/claude/auth/login", """{"method":"claudeai"}""").mapCatching { raw ->

@@ -192,11 +192,11 @@ object BuiltInPocketThemes {
     }
 
     val all: List<PocketThemeSpec> = listOf(
-        // Dark themes (AntiGem defaults)
+        // Dark themes (PocketHF defaults)
         makeDarkTheme(
             id = "discord",
             name = "Discord Slate",
-            about = "AntiGem's default deep greys with crisp indigo & teal",
+            about = "PocketHF default deep greys with crisp indigo & teal",
             primary = 0xFF5865F2,
             secondary = 0xFF00A8FC,
             tertiary = 0xFF1ABC9C,
@@ -212,7 +212,7 @@ object BuiltInPocketThemes {
         makeDarkTheme(
             id = "antigem_dark",
             name = "Amber Night",
-            about = "AntiGem's warm charcoal look with glowing amber",
+            about = "PocketHF warm charcoal look with glowing amber",
             primary = 0xFFD97706,
             secondary = 0xFFB45309,
             tertiary = 0xFF16A34A,
@@ -261,7 +261,7 @@ object BuiltInPocketThemes {
         makeLightTheme(
             id = "porcelain",
             name = "Porcelain",
-            about = "AntiGem's clean warm light look with amber accent",
+            about = "PocketHF clean warm light look with amber accent",
             primary = 0xFFD97706,
             secondary = 0xFF0284C7,
             tertiary = 0xFF059669,

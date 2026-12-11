@@ -233,6 +233,52 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectCustomModel(providerId: String, modelId: String) {
+        viewModelScope.launch {
+            repository.selectCustomModel(providerId, modelId)
+        }
+    }
+
+    fun refreshCustomModels(providerId: String? = null) {
+        viewModelScope.launch {
+            try {
+                repository.refreshCustomModels(providerId)
+            } catch (t: Throwable) {
+                _errorMessage.value = t.message ?: "Failed to load custom provider models"
+            }
+        }
+    }
+
+    fun refreshCodexModels() {
+        viewModelScope.launch {
+            try {
+                repository.refreshCodexModels()
+            } catch (t: Throwable) {
+                _errorMessage.value = t.message ?: "Failed to load Codex models"
+            }
+        }
+    }
+
+    fun refreshClaudeModels() {
+        viewModelScope.launch {
+            try {
+                repository.refreshClaudeModels()
+            } catch (t: Throwable) {
+                _errorMessage.value = t.message ?: "Failed to load Claude models"
+            }
+        }
+    }
+
+    fun refreshOpenCodeModels() {
+        viewModelScope.launch {
+            try {
+                repository.refreshOpenCodeModels()
+            } catch (t: Throwable) {
+                _errorMessage.value = t.message ?: "Failed to load OpenCode models"
+            }
+        }
+    }
+
     fun refreshGeminiModels() {
         viewModelScope.launch {
             try {

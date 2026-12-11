@@ -244,6 +244,30 @@ class ChatRepository(
         return list
     }
 
+    /** Fetches every model of one user-added OpenAI-compatible provider and caches it in settings. */
+    suspend fun refreshCustomModels(providerId: String? = null): List<RemoteModelOption> {
+        val prefs = settingsDataStore.settingsFlow.first()
+        val provider = prefs.customProviders.firstOrNull { it.id == (providerId ?: prefs.activeCustomProviderId) }
+            ?: prefs.customProviders.firstOrNull()
+            ?: throw IllegalStateException("Add a custom provider first.")
+        if (provider.baseUrl.isBlank()) throw IllegalStateException("Set a Base URL for ${provider.name}.")
+        val list = openAiApi.listOpenAiModels(provider.baseUrl, provider.apiKey)
+        settingsDataStore.setCustomProviderModels(provider.id, list)
+        return list
+    }
+
+    suspend fun selectCustomModel(providerId: String, modelId: String) {
+        settingsDataStore.selectCustomModel(providerId, modelId, activate = true)
+    }
+
+    suspend fun saveCustomProvider(config: com.localhf.chat.data.local.CustomProviderConfig) {
+        settingsDataStore.upsertCustomProvider(config)
+    }
+
+    suspend fun deleteCustomProvider(id: String) {
+        settingsDataStore.removeCustomProvider(id)
+    }
+
     suspend fun unloadCurrentModel() {
         llamaEngine.unloadModel()
         _activeLocalModel.value = null
@@ -263,8 +287,7 @@ class ChatRepository(
         agentToolExecutor.resolveApproval(approved, allowAlwaysForSession)
     }
 
-    private fun buildEffectiveSystemPrompt(prefs: AppSettings, includeTools: Boolean): String {
-        if (prefs.rawPromptMode) {
+    private fun buildEffectiveSystemPrompt(prefs: AppSettings, includeTools: Boolean): String {        if (prefs.rawPromptMode) {
             return if (includeTools && prefs.agentModeEnabled) {
                 agentToolExecutor.buildAgentToolsInstruction().trim()
             } else ""
@@ -303,6 +326,13 @@ class ChatRepository(
             refreshGeminiModels()
         }
         val prefs = settingsDataStore.settingsFlow.first()
+        val customProvider = if (provider == AiProvider.CUSTOM) prefs.activeCustomProvider else null
+        val customModelId = if (provider == AiProvider.CUSTOM) {
+            val stored = prefs.activeCustomModel
+            if (customProvider != null && customProvider.models.isNotEmpty()) {
+                if (customProvider.models.any { it.id == stored }) stored else customProvider.models.first().id
+            } else stored
+        } else ""
 
         val activeDisplayName = when (provider) {
             AiProvider.ANTIGRAVITY -> "AntiGravity (${prefs.agyModel.ifBlank { "agy" }})"
@@ -322,6 +352,18 @@ class ChatRepository(
             AiProvider.OPENCODE -> {
                 if (prefs.openCodeModel.isNotBlank()) "OpenCode (${prefs.openCodeModel})"
                 else "OpenCode (Bridge)"
+            }
+            AiProvider.CUSTOM -> {
+                if (customProvider == null) {
+                    throw IllegalStateException("Add a Custom Provider in Settings → Providers first.")
+                }
+                if (customProvider.baseUrl.isBlank()) {
+                    throw IllegalStateException("Set a Base URL for ${customProvider.name} in Settings → Providers.")
+                }
+                if (customModelId.isBlank()) {
+                    throw IllegalStateException("Pick a model for ${customProvider.name} in the model picker.")
+                }
+                "${customProvider.name} ($customModelId)"
             }
             AiProvider.LOCAL -> {
                 val local = _activeLocalModel.value
@@ -521,6 +563,24 @@ class ChatRepository(
                                 )
                             }
                         }
+                        AiProvider.CUSTOM -> {
+                            val cp = customProvider
+                                ?: throw IllegalStateException("Add a Custom Provider in Settings → Providers first.")
+                            if (customModelId.isBlank()) {
+                                throw IllegalStateException("Pick a model for ${cp.name} in the model picker.")
+                            }
+                            openAiApi.streamOpenAiChat(
+                                baseUrl = cp.baseUrl,
+                                apiKey = cp.apiKey,
+                                modelId = customModelId,
+                                systemPrompt = effectiveSystem,
+                                history = workingHistory,
+                                userPrompt = currentPrompt,
+                                temperature = prefs.temperature,
+                                topP = prefs.topP,
+                                maxTokens = prefs.maxTokens
+                            ).collect { emitStepChunk(it) }
+                        }
                         AiProvider.LOCAL -> {
                             llamaEngine.updateSampling(prefs.temperature, prefs.topP)
                             llamaEngine.generateResponse(currentPrompt, prefs.maxTokens).collect { chunk ->
@@ -597,6 +657,13 @@ class ChatRepository(
                 }
                 AiProvider.OPENCODE -> if (prefs.openCodeModel.isNotBlank()) {
                     openAiApi.streamOpenAiChat(prefs.openCodeBaseUrl, prefs.openCodeApiKey, prefs.openCodeModel, sys, emptyList(), reqPrompt, 0.3f, 0.9f, 512).collect { sb.append(it) }
+                }
+                AiProvider.CUSTOM -> {
+                    val cp = prefs.activeCustomProvider
+                    val model = prefs.activeCustomModel.ifBlank { cp?.models?.firstOrNull()?.id.orEmpty() }
+                    if (cp != null && cp.baseUrl.isNotBlank() && model.isNotBlank()) {
+                        openAiApi.streamOpenAiChat(cp.baseUrl, cp.apiKey, model, sys, emptyList(), reqPrompt, 0.3f, 0.9f, 512).collect { sb.append(it) }
+                    }
                 }
                 AiProvider.LOCAL -> {}
             }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.localhf.chat.data.remote.RemoteModelOption
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -21,7 +22,8 @@ enum class AiProvider(val displayName: String, val badge: String) {
     GEMINI("Google Gemini (API Key)", "Gemini"),
     CODEX("Codex / OpenAI", "Codex"),
     CLAUDE("Claude / Anthropic", "Claude"),
-    OPENCODE("OpenCode / DeepSeek", "OpenCode")
+    OPENCODE("OpenCode / DeepSeek", "OpenCode"),
+    CUSTOM("Custom Provider (OpenAI-compatible)", "Custom")
 }
 
 enum class TtsEngine(val label: String) {
@@ -62,6 +64,19 @@ data class PromptTemplate(
     val content: String
 )
 
+/**
+ * One user-added OpenAI-compatible endpoint (OpenRouter, Groq, Together, Ollama, LM Studio, a proxy...).
+ * Its discovered model list is cached here so the chat model picker works offline after the first fetch.
+ */
+@Serializable
+data class CustomProviderConfig(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val apiKey: String = "",
+    val models: List<RemoteModelOption> = emptyList()
+)
+
 data class AppSettings(
     val hfToken: String = "",
     val activeModelId: String = "",
@@ -87,6 +102,9 @@ data class AppSettings(
     val openCodeApiKey: String = "",
     val openCodeBaseUrl: String = DEFAULT_DEEPSEEK_BASE_URL,
     val openCodeModel: String = "",
+    val customProviders: List<CustomProviderConfig> = emptyList(),
+    val activeCustomProviderId: String = "",
+    val activeCustomModel: String = "",
     val agentModeEnabled: Boolean = true,
     val autoApproveSafeTools: Boolean = true,
     val autoSpeakReplies: Boolean = false,
@@ -126,6 +144,11 @@ data class AppSettings(
     val activeGeminiApiKey: String?
         get() = geminiApiKeys.getOrNull(activeGeminiKeyIndex) ?: geminiApiKeys.firstOrNull()
 
+    /** The custom provider currently selected in chat (falls back to the first one). */
+    val activeCustomProvider: CustomProviderConfig?
+        get() = customProviders.firstOrNull { it.id == activeCustomProviderId }
+            ?: customProviders.firstOrNull()
+
     fun isProviderConfigured(provider: AiProvider): Boolean = when (provider) {
         AiProvider.LOCAL -> true
         AiProvider.ANTIGRAVITY -> true
@@ -133,6 +156,10 @@ data class AppSettings(
         AiProvider.CODEX -> codexApiKey.isNotBlank() && codexBaseUrl.isNotBlank()
         AiProvider.CLAUDE -> claudeApiKey.isNotBlank() && claudeBaseUrl.isNotBlank()
         AiProvider.OPENCODE -> openCodeBaseUrl.isNotBlank() && (openCodeApiKey.isNotBlank() || openCodeBaseUrl.contains("127.0.0.1") || openCodeBaseUrl.contains("localhost"))
+        AiProvider.CUSTOM -> {
+            val custom = activeCustomProvider
+            custom != null && custom.baseUrl.isNotBlank()
+        }
     }
 
     companion object {
@@ -184,6 +211,9 @@ class SettingsDataStore(private val context: Context) {
         val OPENCODE_API_KEY = stringPreferencesKey("opencode_api_key")
         val OPENCODE_BASE_URL = stringPreferencesKey("opencode_base_url")
         val OPENCODE_MODEL = stringPreferencesKey("opencode_model")
+        val CUSTOM_PROVIDERS_JSON = stringPreferencesKey("custom_providers_json")
+        val CUSTOM_PROVIDER_ID = stringPreferencesKey("custom_provider_id")
+        val CUSTOM_MODEL = stringPreferencesKey("custom_model")
         val AGENT_MODE_ENABLED = booleanPreferencesKey("agent_mode_enabled")
         val AUTO_APPROVE_SAFE_TOOLS = booleanPreferencesKey("auto_approve_safe_tools")
         val AUTO_SPEAK_REPLIES = booleanPreferencesKey("auto_speak_replies")
@@ -256,6 +286,11 @@ class SettingsDataStore(private val context: Context) {
             if (raw.isBlank()) AppSettings.DEFAULT_TEMPLATES else json.decodeFromString<List<PromptTemplate>>(raw)
         }.getOrDefault(AppSettings.DEFAULT_TEMPLATES)
 
+        val customProviders = runCatching {
+            val raw = prefs[Keys.CUSTOM_PROVIDERS_JSON].orEmpty()
+            if (raw.isBlank()) emptyList() else json.decodeFromString<List<CustomProviderConfig>>(raw)
+        }.getOrDefault(emptyList())
+
         AppSettings(
             hfToken = prefs[Keys.HF_TOKEN].orEmpty(),
             activeModelId = prefs[Keys.ACTIVE_MODEL_ID].orEmpty(),
@@ -285,6 +320,10 @@ class SettingsDataStore(private val context: Context) {
             openCodeBaseUrl = prefs[Keys.OPENCODE_BASE_URL]?.ifBlank { AppSettings.DEFAULT_DEEPSEEK_BASE_URL }
                 ?: AppSettings.DEFAULT_DEEPSEEK_BASE_URL,
             openCodeModel = prefs[Keys.OPENCODE_MODEL].orEmpty(),
+            customProviders = customProviders,
+            activeCustomProviderId = prefs[Keys.CUSTOM_PROVIDER_ID].orEmpty()
+                .ifBlank { customProviders.firstOrNull()?.id.orEmpty() },
+            activeCustomModel = prefs[Keys.CUSTOM_MODEL].orEmpty(),
             agentModeEnabled = prefs[Keys.AGENT_MODE_ENABLED] ?: true,
             autoApproveSafeTools = prefs[Keys.AUTO_APPROVE_SAFE_TOOLS] ?: true,
             autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: false,
@@ -427,6 +466,70 @@ class SettingsDataStore(private val context: Context) {
             it[Keys.OPENCODE_API_KEY] = apiKey.trim()
             it[Keys.OPENCODE_BASE_URL] = baseUrl.trim().trimEnd('/').ifEmpty { AppSettings.DEFAULT_DEEPSEEK_BASE_URL }
             it[Keys.OPENCODE_MODEL] = model.trim()
+        }
+    }
+
+    suspend fun upsertCustomProvider(provider: CustomProviderConfig) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.CUSTOM_PROVIDERS_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<CustomProviderConfig>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            val clean = provider.copy(
+                name = provider.name.trim().ifBlank { "Custom Provider" },
+                baseUrl = provider.baseUrl.trim().trimEnd('/'),
+                apiKey = provider.apiKey.trim()
+            )
+            list.removeAll { it.id == clean.id }
+            list.add(clean)
+            prefs[Keys.CUSTOM_PROVIDERS_JSON] = json.encodeToString(list)
+            if (prefs[Keys.CUSTOM_PROVIDER_ID].isNullOrBlank()) prefs[Keys.CUSTOM_PROVIDER_ID] = clean.id
+        }
+    }
+
+    suspend fun removeCustomProvider(id: String) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.CUSTOM_PROVIDERS_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<CustomProviderConfig>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            list.removeAll { it.id == id }
+            prefs[Keys.CUSTOM_PROVIDERS_JSON] = json.encodeToString(list)
+            if (prefs[Keys.CUSTOM_PROVIDER_ID] == id) {
+                prefs[Keys.CUSTOM_PROVIDER_ID] = list.firstOrNull()?.id.orEmpty()
+                prefs[Keys.CUSTOM_MODEL] = ""
+            }
+            if (list.isEmpty() && prefs[Keys.ACTIVE_PROVIDER] == AiProvider.CUSTOM.name) {
+                prefs[Keys.ACTIVE_PROVIDER] = AiProvider.LOCAL.name
+            }
+        }
+    }
+
+    suspend fun setCustomProviderModels(id: String, models: List<RemoteModelOption>) {
+        context.dataStore.edit { prefs ->
+            val list = runCatching {
+                val raw = prefs[Keys.CUSTOM_PROVIDERS_JSON].orEmpty()
+                if (raw.isBlank()) mutableListOf() else json.decodeFromString<List<CustomProviderConfig>>(raw).toMutableList()
+            }.getOrElse { mutableListOf() }
+            val index = list.indexOfFirst { it.id == id }
+            if (index < 0) return@edit
+            val updated = list[index].copy(models = models)
+            list[index] = updated
+            prefs[Keys.CUSTOM_PROVIDERS_JSON] = json.encodeToString(list)
+            if (prefs[Keys.CUSTOM_PROVIDER_ID] == id) {
+                val current = prefs[Keys.CUSTOM_MODEL].orEmpty()
+                if (current.isBlank() || models.none { it.id == current }) {
+                    prefs[Keys.CUSTOM_MODEL] = models.firstOrNull()?.id.orEmpty()
+                }
+            }
+        }
+    }
+
+    suspend fun selectCustomModel(providerId: String, modelId: String, activate: Boolean = true) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_PROVIDER_ID] = providerId
+            it[Keys.CUSTOM_MODEL] = modelId.trim()
+            if (activate) it[Keys.ACTIVE_PROVIDER] = AiProvider.CUSTOM.name
         }
     }
 

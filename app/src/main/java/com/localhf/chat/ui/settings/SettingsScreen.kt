@@ -102,6 +102,7 @@ import com.localhf.chat.data.device.RootShell
 import com.localhf.chat.data.device.ShizukuShell
 import com.localhf.chat.data.local.AiProvider
 import com.localhf.chat.data.local.AppSettings
+import com.localhf.chat.data.local.CustomProviderConfig
 import com.localhf.chat.data.local.TtsEngine
 import com.localhf.chat.data.model.HfModelUtils
 import com.localhf.chat.data.remote.GeminiCapability
@@ -111,6 +112,7 @@ import com.localhf.chat.ui.profile.ProfileDetailDialog
 import com.localhf.chat.ui.theme.AppLauncherIcon
 import com.localhf.chat.ui.theme.BuiltInPocketThemes
 import com.localhf.chat.ui.theme.LocalPocketColors
+import com.localhf.chat.ui.theme.liquidGlass
 import com.localhf.chat.ui.update.UpdateUiState
 import com.localhf.chat.ui.update.UpdateViewModel
 import kotlinx.coroutines.launch
@@ -474,7 +476,11 @@ fun SettingsScreen(
                     onRunCliLogin = viewModel::runCliLoginAction,
                     onSaveCodex = viewModel::saveCodexAndFetchModels,
                     onSaveClaude = viewModel::saveClaudeAndFetchModels,
-                    onSaveOpenCode = viewModel::saveOpenCodeAndFetchModels
+                    onSaveOpenCode = viewModel::saveOpenCodeAndFetchModels,
+                    onSaveCustom = viewModel::saveCustomProvider,
+                    onDeleteCustom = viewModel::deleteCustomProvider,
+                    onRefreshCustom = viewModel::refreshCustomProviderModels,
+                    onUseCustom = viewModel::useCustomProvider
                 )
             }
 
@@ -675,9 +681,10 @@ fun SettingsScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("What's New (Changelog)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            ChangelogItem("v1.4.0", "Bundled AntiGem's native Go Bridge (`libagy_bridge.so`) directly into PocketHF! Adds live AntiGravity (`agy`) Google OAuth login & accounts, plus native bridge-backed Codex, Claude Code, and OpenCode installs/logins alongside Local Offline GGUFs.")
-                            ChangelogItem("v1.3.2", "Copied AntiGem's exact ZIP POSIX symlink (S_IFLNK) & Unix chmod extraction (`readZipUnixModes` + `Os.symlink`) and added automatic startup repair for existing rootfs `.so` symlinks (`libreadline.so.8` etc.) so `bash`, `curl`, `apt-get`, `codex`, `opencode`, `claude`, and `gh` link and run cleanly.")
-                            ChangelogItem("v1.3.1", "Fixed SELinux `error=13 Permission denied` when executing Linux rootfs binaries (`bash`, `curl`, `node`, `npm`, `codex`, `opencode`, `claude`, `gh`) by setting `targetSdk = 28` (matching Termux & AntiGem) and auto-applying rootfs `chmod +x` & `SYMLINKS.txt` on startup.")
+                            ChangelogItem("v1.7.0", "Add unlimited custom OpenAI-compatible providers (OpenRouter, Groq, Together, Ollama, LM Studio, proxies) with automatic model discovery, plus one searchable Models & Engines picker that lists every model from every provider. Login reliability fixes and AntiGem branding removed.")
+                            ChangelogItem("v1.4.0", "Bundled an on-device harness bridge for AntiGravity (agy), Codex, Claude and OpenCode accounts, alongside Local Offline GGUFs.")
+                            ChangelogItem("v1.3.2", "POSIX symlink (S_IFLNK) and Unix chmod extraction (`readZipUnixModes` + `Os.symlink`) with automatic startup repair for rootfs `.so` symlinks (`libreadline.so.8` etc.) so `bash`, `curl`, `apt-get`, `codex`, `opencode`, `claude` and `gh` run cleanly.")
+                            ChangelogItem("v1.3.1", "Fixed SELinux `error=13 Permission denied` when executing Linux rootfs binaries by setting `targetSdk = 28` (matching Termux) and auto-applying rootfs `chmod +x` & `SYMLINKS.txt` on startup.")
                             ChangelogItem("v1.3.0", "Real Linux-rootfs CLI auto-installers & device-code OAuth dialogs (Codex, OpenCode, Claude, GitHub gh), Custom App Launcher Logo Switcher (Classic, Liquid Glass, Terminal, Crimson), and redesigned Liquid Glass Update Screen.")
                             ChangelogItem("v1.2.1", "Fixed Linux Rootfs shell PATH/LD_LIBRARY_PATH/bash resolution so installed rootfs binaries (node, npm, agy, codex, opencode, claude) execute properly and auto-install when missing, and moved the Live User Dashboard badge into Settings so it never overlaps input fields.")
                             ChangelogItem("v1.2.0", "Live Top 1-10 Ranked Open/Uncensored GGUFs synced directly from Hugging Face Hub + 1-tap Raw Mode, AntiGravity (agy) / Codex / OpenCode / Claude CLI Account Login buttons in AI Engines & Workspace, and 1-tap GitHub Token generation & profile connect.")
@@ -686,7 +693,7 @@ fun SettingsScreen(
                             ChangelogItem("v1.0.9", "Open-Weight / Uncensored GGUF Hub section + Raw Prompt Mode, opt-in Shizuku & Root (su) Device Access + Workspace shell switcher, PIN-locked AES-256-GCM Private Space vault, GitHub Repo Inspector & Cloner, Crash Handler (:crash process), Troubleshoot Diagnostics, Web Fetch tool, Incoming Share Intent receiver, Conversation Fork/Edit/Export (.md/.json), Live Token Context HUD, Find-in-Chat, Step Group Pills, and Floating Theme Quick Panel.")
                             ChangelogItem("v1.0.8", "Restored PocketHF classic offline GGUF experience with multi-provider engines and Linux workspace.")
                             ChangelogItem("v1.0.7", "Instant Local <-> Cloud engine switcher, step-by-step Gemini Wizard (Text -> Image -> Voice), Multi-Agent Harnesses (Codex, Claude, DeepSeek/OpenCode + Tool Approvals), Built-in Linux Terminal & Workspace Files (GitHub/HF rootfs download), Jarvis Mode + Quick Settings Tile, User Profile & Global Context, Prompt Enhance, Notes, Agent Memory, and Custom Slash Commands.")
-                            ChangelogItem("v1.0.6", "AntiGem-inspired UI overhaul: Live Theme Gallery (6 themes + Auto/Light/Dark), grouped Settings rows, floating composer pill with Slash Commands (/), collapsible <think> blocks, syntax-highlighted code, Jump-to-Top/Bottom button, and Hands-Free Voice Call mode.")
+                            ChangelogItem("v1.0.6", "Liquid-glass UI overhaul: Live Theme Gallery (6 themes + Auto/Light/Dark), grouped Settings rows, floating composer pill with Slash Commands (/), collapsible <think> blocks, syntax-highlighted code, Jump-to-Top/Bottom button, and Hands-Free Voice Call mode.")
                             ChangelogItem("v1.0.5", "Removed all hardcoded Gemini model defaults; all cloud text/image/TTS models load dynamically from your API key, with built-in Offline Android TTS as default.")
                             ChangelogItem("v1.0.4", "Full Gemini model catalog with filters, Nano Banana image generation + Vision photo upload, Gemini TTS voices, and Local .gguf file import & rescan.")
                         }
@@ -851,7 +858,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Pick a provider to sign in via AntiGem Bridge:",
+                        "Pick a provider to sign in:",
                         style = MaterialTheme.typography.bodySmall,
                         color = pColors.textSecondary
                     )
@@ -889,10 +896,22 @@ fun SettingsScreen(
                         Text(prompt.url, style = MaterialTheme.typography.bodySmall, color = pColors.info)
                     }
                     if (prompt.tool == "opencode" && prompt.loginId != null && prompt.integrationId != null) {
+                        if (prompt.returnsToLoopback) {
+                            Text(
+                                "If the browser ends on a page that cannot load (an address starting with http://127.0.0.1 or http://localhost), copy that whole address and paste it here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = pColors.textSecondary
+                            )
+                        }
                         OutlinedTextField(
                             value = manualCode,
                             onValueChange = { manualCode = it },
-                            label = { Text("Paste callback code (if prompted)") },
+                            label = {
+                                Text(
+                                    if (prompt.returnsToLoopback) "Callback address or code"
+                                    else "Paste callback code (if prompted)"
+                                )
+                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -986,7 +1005,11 @@ private fun ProvidersAndHarnessesSubPage(
     onRunCliLogin: (CliToolKind, String) -> Unit,
     onSaveCodex: (String, String, String) -> Unit,
     onSaveClaude: (String, String, String) -> Unit,
-    onSaveOpenCode: (String, String, String) -> Unit
+    onSaveOpenCode: (String, String, String) -> Unit,
+    onSaveCustom: (String?, String, String, String) -> Unit,
+    onDeleteCustom: (String) -> Unit,
+    onRefreshCustom: (String) -> Unit,
+    onUseCustom: (String) -> Unit
 ) {
     val pColors = LocalPocketColors.current
     var codexKey by remember(settings.codexApiKey) { mutableStateOf(settings.codexApiKey) }
@@ -1000,6 +1023,9 @@ private fun ProvidersAndHarnessesSubPage(
     var openKey by remember(settings.openCodeApiKey) { mutableStateOf(settings.openCodeApiKey) }
     var openUrl by remember(settings.openCodeBaseUrl) { mutableStateOf(settings.openCodeBaseUrl) }
     var openModel by remember(settings.openCodeModel) { mutableStateOf(settings.openCodeModel) }
+
+    var editingCustom by remember { mutableStateOf<CustomProviderConfig?>(null) }
+    var showCustomEditor by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -1016,12 +1042,24 @@ private fun ProvidersAndHarnessesSubPage(
                     color = pColors.textSecondary
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AiProvider.entries.forEach { p ->
-                        FilterChip(
-                            selected = settings.activeProvider == p,
-                            onClick = { onSwitchProvider(p) },
-                            label = { Text(p.displayName) }
-                        )
+                    AiProvider.entries
+                        .filter { it != AiProvider.CUSTOM || settings.customProviders.isNotEmpty() }
+                        .forEach { p ->
+                            FilterChip(
+                                selected = settings.activeProvider == p,
+                                onClick = { onSwitchProvider(p) },
+                                label = { Text(p.displayName) }
+                            )
+                        }
+                    if (settings.customProviders.size > 1) {
+                        settings.customProviders.forEach { cp ->
+                            FilterChip(
+                                selected = settings.activeProvider == AiProvider.CUSTOM &&
+                                    settings.activeCustomProviderId == cp.id,
+                                onClick = { onUseCustom(cp.id) },
+                                label = { Text(cp.name) }
+                            )
+                        }
                     }
                 }
                 Row(
@@ -1068,7 +1106,7 @@ private fun ProvidersAndHarnessesSubPage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("AntiGem Go Bridge (`libagy_bridge.so`)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("On-device Harness Bridge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
                             text = "${bridgeStatus.state.name} • ${bridgeStatus.message}" +
                                 if (bridgeStatus.agyAccountsSummary.isNotBlank()) " • Agy: ${bridgeStatus.agyAccountsSummary}" else "",
@@ -1085,9 +1123,9 @@ private fun ProvidersAndHarnessesSubPage(
 
         Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("CLI Account Logins (AntiGem Harnesses)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Account Logins", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Authenticate AntiGravity (agy), Codex (ChatGPT OAuth), OpenCode, and Claude directly via the bundled AntiGem Go bridge.",
+                    "Sign in to AntiGravity (agy), Codex, OpenCode and Claude on this device. If a login gets stuck, add that provider's API key or a custom endpoint below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = pColors.textSecondary
                 )
@@ -1166,6 +1204,100 @@ private fun ProvidersAndHarnessesSubPage(
 
         Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Custom Providers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Add any OpenAI-compatible endpoint — OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio or your own proxy. Every model it lists appears in the chat model picker.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = pColors.textSecondary
+                )
+                if (settings.customProviders.isEmpty()) {
+                    Text(
+                        "No custom provider yet. Add one and PocketHF fetches its whole model catalog.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = pColors.textMuted
+                    )
+                }
+                settings.customProviders.forEach { cp ->
+                    val active = settings.activeProvider == AiProvider.CUSTOM &&
+                        settings.activeCustomProviderId == cp.id
+                    Card(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (active) pColors.primary.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (active) pColors.primary else pColors.border
+                        ),
+                        modifier = Modifier.liquidGlass(pColors, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = cp.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (active) {
+                                    Text(
+                                        "ACTIVE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = pColors.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Text(
+                                text = cp.baseUrl,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = pColors.textSecondary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "${cp.models.size} models • API key ${if (cp.apiKey.isBlank()) "not set" else "saved"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pColors.textMuted
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OutlinedButton(onClick = { onRefreshCustom(cp.id) }, enabled = !loading) {
+                                    Text("Refresh models")
+                                }
+                                Button(onClick = { onUseCustom(cp.id) }, enabled = cp.models.isNotEmpty()) {
+                                    Text("Use")
+                                }
+                                OutlinedButton(onClick = {
+                                    editingCustom = cp
+                                    showCustomEditor = true
+                                }) {
+                                    Text("Edit")
+                                }
+                                IconButton(onClick = { onDeleteCustom(cp.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${cp.name}")
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        editingCustom = null
+                        showCustomEditor = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add Custom Provider")
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = pColors.card)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("OpenCode / DeepSeek / Ollama", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AssistChip(onClick = { openUrl = "https://api.deepseek.com/v1" }, label = { Text("DeepSeek") })
@@ -1177,7 +1309,7 @@ private fun ProvidersAndHarnessesSubPage(
                 OutlinedTextField(value = openModel, onValueChange = { openModel = it }, label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (openCodeModels.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(openCodeModels.take(15)) { m ->
+                        items(openCodeModels) { m ->
                             FilterChip(selected = openModel == m.id, onClick = { openModel = m.id }, label = { Text(m.id) })
                         }
                     }
@@ -1189,6 +1321,88 @@ private fun ProvidersAndHarnessesSubPage(
             }
         }
     }
+
+    if (showCustomEditor) {
+        CustomProviderEditorDialog(
+            initial = editingCustom,
+            onDismiss = { showCustomEditor = false },
+            onSave = { id, name, url, key ->
+                onSaveCustom(id, name, url, key)
+                showCustomEditor = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CustomProviderEditorDialog(
+    initial: CustomProviderConfig?,
+    onDismiss: () -> Unit,
+    onSave: (String?, String, String, String) -> Unit
+) {
+    val pColors = LocalPocketColors.current
+    var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
+    var baseUrl by remember(initial?.id) { mutableStateOf(initial?.baseUrl.orEmpty()) }
+    var apiKey by remember(initial?.id) { mutableStateOf(initial?.apiKey.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (initial == null) "Add Custom Provider" else "Edit ${initial.name}",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Any OpenAI-compatible endpoint. PocketHF reads GET /models and shows every model in the chat picker.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = pColors.textSecondary
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    placeholder = { Text("OpenRouter") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("Base URL") },
+                    placeholder = { Text("https://openrouter.ai/api/v1") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("API Key (optional for local servers)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AssistChip(onClick = { baseUrl = "https://openrouter.ai/api/v1" }, label = { Text("OpenRouter") })
+                    AssistChip(onClick = { baseUrl = "https://api.groq.com/openai/v1" }, label = { Text("Groq") })
+                    AssistChip(onClick = { baseUrl = "https://api.together.xyz/v1" }, label = { Text("Together") })
+                    AssistChip(onClick = { baseUrl = "http://127.0.0.1:11434/v1" }, label = { Text("Ollama") })
+                    AssistChip(onClick = { baseUrl = "http://127.0.0.1:1234/v1" }, label = { Text("LM Studio") })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(initial?.id, name, baseUrl, apiKey) },
+                enabled = baseUrl.isNotBlank()
+            ) { Text(if (initial == null) "Add & Fetch Models" else "Save & Fetch Models") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -1216,7 +1430,7 @@ private fun HarnessConfigCard(
             OutlinedTextField(value = modelId, onValueChange = onModelIdChange, label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (discoveredModels.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(discoveredModels.take(15)) { m ->
+                    items(discoveredModels) { m ->
                         FilterChip(selected = modelId == m.id, onClick = { onModelIdChange(m.id) }, label = { Text(m.id) })
                     }
                 }

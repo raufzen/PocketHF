@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.7.0
+- **Multiple custom providers, no login required**: add any OpenAI-compatible endpoint (OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio, your own proxy) with its own name, Base URL and API key. PocketHF fetches `GET /models` and caches the whole catalog, so every one of those models appears in the chat picker — even after an app restart.
+- **One model picker for everything**: the new **Models & Engines** sheet searches across Local GGUF, Gemini, AntiGravity, Codex, Claude, OpenCode and every custom provider at once, with provider filters, model counts and per-provider Refresh.
+- **Cleaner branding**: AntiGem references removed from the interface — it is simply PocketHF and its on-device harness bridge.
+- **Login reliability**: CLI installs now wait for the real `installed` flag instead of looping blindly, OpenCode OAuth reads the attempt's `instructions`/device code and correctly recognises `complete`/`failed`, and AntiGravity login waits longer for the hub link and explains what to do when the hub is not ready.
+- **Harness model lists**: Codex, Claude and OpenCode model catalogs can be refreshed straight from the model picker, and every discovered model is selectable (no 15-model cap).
+- **Polish**: clearer provider cards, liquid-glass model sheet, friendlier empty states and error messages.
+
 ## v1.6.0
 - **Harness chats that actually work, on the real protocol**:
   - **AntiGravity (`agy`)**: PocketHF now speaks the hub's own protocol — `StartCascade` / `SendUserCascadeMessage` over Connect protobuf with the bridge's framed security header, then reads steps through the bridge's `/api/agy/step` and streams them into the chat. The old JSON calls could never answer (the hub is protobuf only).

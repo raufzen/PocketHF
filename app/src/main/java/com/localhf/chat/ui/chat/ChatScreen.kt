@@ -164,6 +164,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localhf.chat.data.local.AiProvider
+import com.localhf.chat.data.local.AppSettings
 import com.localhf.chat.data.local.LocalModelEntity
 import com.localhf.chat.data.local.MessageEntity
 import com.localhf.chat.data.model.HfModelUtils
@@ -174,6 +175,7 @@ import com.localhf.chat.ui.jarvis.JarvisDialog
 import com.localhf.chat.ui.profile.ProfileAvatar
 import com.localhf.chat.ui.theme.LocalPocketColors
 import com.localhf.chat.ui.theme.PocketColors
+import com.localhf.chat.ui.theme.liquidGlass
 import com.localhf.llama.EngineState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -270,6 +272,9 @@ fun ChatScreen(
         AiProvider.CODEX -> (settings.codexApiKey.isNotBlank() && settings.codexModel.isNotBlank()) || isBridgeReady
         AiProvider.CLAUDE -> (settings.claudeApiKey.isNotBlank() && settings.claudeModel.isNotBlank()) || isBridgeReady
         AiProvider.OPENCODE -> settings.openCodeModel.isNotBlank() || isBridgeReady
+        AiProvider.CUSTOM -> settings.activeCustomProvider?.let { cp ->
+            cp.baseUrl.isNotBlank() && (settings.activeCustomModel.isNotBlank() || cp.models.isNotEmpty())
+        } ?: false
     }
     val isGenerating = isCloudGenerating || engineState is EngineState.Generating || engineState is EngineState.ProcessingPrompt
     val isLoadingModel = settings.activeProvider == AiProvider.LOCAL && engineState is EngineState.LoadingModel
@@ -497,6 +502,7 @@ fun ChatScreen(
                                     settings.activeProvider == AiProvider.CODEX -> pColors.accentAlt to "Codex"
                                     settings.activeProvider == AiProvider.CLAUDE -> pColors.accent to "Claude"
                                     settings.activeProvider == AiProvider.OPENCODE -> pColors.info to "OpenCode"
+                                    settings.activeProvider == AiProvider.CUSTOM -> pColors.accentAlt to "Custom Provider"
                                     engineState is EngineState.ModelReady -> pColors.success to "Offline"
                                     engineState is EngineState.LoadingModel -> pColors.warning to "Loading…"
                                     engineState is EngineState.Error -> pColors.danger to "Error"
@@ -517,6 +523,13 @@ fun ChatScreen(
                                             AiProvider.CODEX -> settings.codexModel.ifBlank { "Codex / OpenAI" }
                                             AiProvider.CLAUDE -> settings.claudeModel.ifBlank { "Claude" }
                                             AiProvider.OPENCODE -> settings.openCodeModel.ifBlank { "OpenCode" }
+                                            AiProvider.CUSTOM -> {
+                                                val cp = settings.activeCustomProvider
+                                                val model = settings.activeCustomModel.ifBlank {
+                                                    cp?.models?.firstOrNull()?.id.orEmpty()
+                                                }
+                                                if (cp == null) "Add Custom Provider" else "${cp.name} ${model}".trim()
+                                            }
                                             AiProvider.LOCAL -> activeModel?.displayName ?: "PocketHF Local"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
@@ -743,6 +756,9 @@ fun ChatScreen(
                                 AiProvider.CODEX -> settings.codexModel
                                 AiProvider.CLAUDE -> settings.claudeModel
                                 AiProvider.OPENCODE -> settings.openCodeModel
+                                AiProvider.CUSTOM -> settings.activeCustomModel.ifBlank {
+                                    settings.activeCustomProvider?.models?.firstOrNull()?.id.orEmpty()
+                                }
                                 AiProvider.LOCAL -> ""
                             },
                             localModelsCount = localModels.size,
@@ -1014,7 +1030,7 @@ fun ChatScreen(
                     }
                 }
 
-                // AntiGem Floating Pill Composer
+                // Floating liquid glass composer
                 AntiGemComposerBar(
                     pColors = pColors,
                     inputText = inputText,
@@ -1025,6 +1041,10 @@ fun ChatScreen(
                         AiProvider.CODEX -> "Ask Codex (${settings.codexModel.ifBlank { "Bridge / OAuth" }}) or /…"
                         AiProvider.CLAUDE -> "Ask Claude (${settings.claudeModel.ifBlank { "Bridge / OAuth" }}) or /…"
                         AiProvider.OPENCODE -> "Ask OpenCode (${settings.openCodeModel.ifBlank { "Bridge / OAuth" }}) or /…"
+                        AiProvider.CUSTOM -> {
+                            val cp = settings.activeCustomProvider
+                            "Ask ${cp?.name ?: "your custom provider"} or /…"
+                        }
                         AiProvider.LOCAL -> if (activeModel != null) "Ask anything offline or type /…" else "Tap above to select a model…"
                     },
                     enabled = !isLoadingModel,
@@ -1118,16 +1138,10 @@ fun ChatScreen(
     if (showModelPicker) {
         ModelPickerSheet(
             pColors = pColors,
-            activeProvider = settings.activeProvider,
-            usingGemini = usingGemini,
+            settings = settings,
             activeLocalModel = activeModel,
             localModels = localModels,
-            activeGeminiModel = settings.activeGeminiModel,
-            hasGeminiKeys = settings.geminiApiKeys.isNotEmpty(),
             geminiModels = geminiModels,
-            codexModel = settings.codexModel,
-            claudeModel = settings.claudeModel,
-            openCodeModel = settings.openCodeModel,
             codexModels = codexModels,
             claudeModels = claudeModels,
             openCodeModels = openCodeModels,
@@ -1158,7 +1172,15 @@ fun ChatScreen(
                 viewModel.selectOpenCodeModel(it)
                 showModelPicker = false
             },
+            onSelectCustom = { providerId, modelId ->
+                viewModel.selectCustomModel(providerId, modelId)
+                showModelPicker = false
+            },
             onRefreshGemini = { viewModel.refreshGeminiModels() },
+            onRefreshCustom = { viewModel.refreshCustomModels(it) },
+            onRefreshCodex = { viewModel.refreshCodexModels() },
+            onRefreshClaude = { viewModel.refreshClaudeModels() },
+            onRefreshOpenCode = { viewModel.refreshOpenCodeModels() },
             onGoToModels = {
                 showModelPicker = false
                 onNavigateToModels()
@@ -1179,6 +1201,9 @@ fun ChatScreen(
                 AiProvider.CODEX -> settings.codexModel.ifBlank { "Codex" }
                 AiProvider.CLAUDE -> settings.claudeModel.ifBlank { "Claude" }
                 AiProvider.OPENCODE -> settings.openCodeModel.ifBlank { "OpenCode" }
+                AiProvider.CUSTOM -> settings.activeCustomModel.ifBlank {
+                    settings.activeCustomProvider?.name ?: "Custom Provider"
+                }
                 AiProvider.LOCAL -> activeModel?.displayName ?: "Local GGUF"
             },
             isGenerating = isGenerating,
@@ -1576,16 +1601,10 @@ private fun HandsFreeVoiceCallDialog(
 @Composable
 private fun ModelPickerSheet(
     pColors: PocketColors,
-    activeProvider: AiProvider,
-    usingGemini: Boolean,
+    settings: AppSettings,
     activeLocalModel: LocalModelEntity?,
     localModels: List<LocalModelEntity>,
-    activeGeminiModel: String,
-    hasGeminiKeys: Boolean,
     geminiModels: List<GeminiModelInfo>,
-    codexModel: String,
-    claudeModel: String,
-    openCodeModel: String,
     codexModels: List<RemoteModelOption>,
     claudeModels: List<RemoteModelOption>,
     openCodeModels: List<RemoteModelOption>,
@@ -1596,40 +1615,212 @@ private fun ModelPickerSheet(
     onSelectCodex: (String) -> Unit,
     onSelectClaude: (String) -> Unit,
     onSelectOpenCode: (String) -> Unit,
+    onSelectCustom: (String, String) -> Unit,
     onRefreshGemini: () -> Unit,
+    onRefreshCustom: (String) -> Unit,
+    onRefreshCodex: () -> Unit,
+    onRefreshClaude: () -> Unit,
+    onRefreshOpenCode: () -> Unit,
     onGoToModels: () -> Unit,
     onGoToSettings: () -> Unit
 ) {
-    var filterQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<GeminiCapability?>(null) }
+    var query by remember { mutableStateOf("") }
+    var onlyProvider by remember { mutableStateOf<AiProvider?>(null) }
+
+    val pickerModels = buildList {
+        add(
+            AvailableModel(
+                provider = AiProvider.ANTIGRAVITY,
+                providerKey = "agy",
+                modelId = settings.agyModel.ifBlank { "gemini-2.5-pro" },
+                title = settings.agyModel.ifBlank { "AntiGravity" },
+                subtitle = "Google account · harness bridge",
+                active = settings.activeProvider == AiProvider.ANTIGRAVITY
+            ) {
+                onSwitchProvider(AiProvider.ANTIGRAVITY)
+                onDismiss()
+            }
+        )
+
+        val geminiList = if (geminiModels.isNotEmpty()) {
+            geminiModels.map { it.id to it.displayName }
+        } else if (settings.activeGeminiModel.isNotBlank()) {
+            listOf(settings.activeGeminiModel to settings.activeGeminiModel)
+        } else emptyList()
+        geminiList.forEach { (id, name) ->
+            add(
+                AvailableModel(
+                    provider = AiProvider.GEMINI,
+                    providerKey = "gemini",
+                    modelId = id,
+                    title = name,
+                    subtitle = "Google AI Studio",
+                    active = settings.activeProvider == AiProvider.GEMINI && settings.activeGeminiModel == id
+                ) {
+                    onSelectGemini(id)
+                    onDismiss()
+                }
+            )
+        }
+
+        val codexList = codexModels.ifEmpty {
+            settings.codexModel.takeIf { it.isNotBlank() }
+                ?.let { listOf(RemoteModelOption(it, it)) } ?: emptyList()
+        }
+        codexList.forEach { m ->
+            add(
+                AvailableModel(
+                    provider = AiProvider.CODEX,
+                    providerKey = "codex",
+                    modelId = m.id,
+                    title = m.displayName.ifBlank { m.id },
+                    subtitle = "OpenAI-compatible · ${settings.codexBaseUrl}",
+                    active = settings.activeProvider == AiProvider.CODEX && settings.codexModel == m.id
+                ) {
+                    onSelectCodex(m.id)
+                    onDismiss()
+                }
+            )
+        }
+
+        val claudeList = claudeModels.ifEmpty {
+            settings.claudeModel.takeIf { it.isNotBlank() }
+                ?.let { listOf(RemoteModelOption(it, it)) } ?: emptyList()
+        }
+        claudeList.forEach { m ->
+            add(
+                AvailableModel(
+                    provider = AiProvider.CLAUDE,
+                    providerKey = "claude",
+                    modelId = m.id,
+                    title = m.displayName.ifBlank { m.id },
+                    subtitle = "Anthropic Messages API",
+                    active = settings.activeProvider == AiProvider.CLAUDE && settings.claudeModel == m.id
+                ) {
+                    onSelectClaude(m.id)
+                    onDismiss()
+                }
+            )
+        }
+
+        val openList = openCodeModels.ifEmpty {
+            settings.openCodeModel.takeIf { it.isNotBlank() }
+                ?.let { listOf(RemoteModelOption(it, it)) } ?: emptyList()
+        }
+        openList.forEach { m ->
+            add(
+                AvailableModel(
+                    provider = AiProvider.OPENCODE,
+                    providerKey = "opencode",
+                    modelId = m.id,
+                    title = m.displayName.ifBlank { m.id },
+                    subtitle = "OpenCode / DeepSeek endpoint",
+                    active = settings.activeProvider == AiProvider.OPENCODE && settings.openCodeModel == m.id
+                ) {
+                    onSelectOpenCode(m.id)
+                    onDismiss()
+                }
+            )
+        }
+
+        settings.customProviders.forEach { cp ->
+            val list = if (cp.models.isNotEmpty()) {
+                cp.models
+            } else if (cp.id == settings.activeCustomProviderId && settings.activeCustomModel.isNotBlank()) {
+                listOf(RemoteModelOption(settings.activeCustomModel, settings.activeCustomModel))
+            } else emptyList()
+            list.forEach { m ->
+                add(
+                    AvailableModel(
+                        provider = AiProvider.CUSTOM,
+                        providerKey = cp.id,
+                        modelId = m.id,
+                        title = m.displayName.ifBlank { m.id },
+                        subtitle = "${cp.name} · ${cp.baseUrl}",
+                        active = settings.activeProvider == AiProvider.CUSTOM &&
+                            settings.activeCustomProviderId == cp.id &&
+                            settings.activeCustomModel == m.id
+                    ) {
+                        onSelectCustom(cp.id, m.id)
+                        onDismiss()
+                    }
+                )
+            }
+        }
+
+        localModels.forEach { model ->
+            add(
+                AvailableModel(
+                    provider = AiProvider.LOCAL,
+                    providerKey = "local",
+                    modelId = model.modelId,
+                    title = model.displayName,
+                    subtitle = "${model.quantization} · on-device GGUF",
+                    active = settings.activeProvider == AiProvider.LOCAL && activeLocalModel?.modelId == model.modelId
+                ) {
+                    onSelectLocal(model)
+                    onDismiss()
+                }
+            )
+        }
+    }
+
+    val filtered = pickerModels.filter { m ->
+        val byProvider = onlyProvider == null || m.provider == onlyProvider
+        val byQuery = query.isBlank() ||
+            m.title.contains(query, ignoreCase = true) ||
+            m.modelId.contains(query, ignoreCase = true) ||
+            m.subtitle.contains(query, ignoreCase = true)
+        byProvider && byQuery
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = pColors.card) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 580.dp)
+                .heightIn(max = 620.dp)
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
             Text(
-                text = "Select AI Engine & Model",
+                text = "Models & Engines",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Instant 1-tap switch between Offline Local and Cloud Harnesses — no key lock-in.",
+                text = "Every model from every connected provider, in one place. Pick one to chat.",
                 style = MaterialTheme.typography.bodySmall,
                 color = pColors.textSecondary
             )
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Search all models…") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
+            )
             Spacer(Modifier.height(8.dp))
 
-            // 5-Provider Instant Switcher Strip
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(AiProvider.entries) { provider ->
+                item {
                     FilterChip(
-                        selected = activeProvider == provider,
-                        onClick = { onSwitchProvider(provider) },
-                        label = { Text(provider.badge) }
+                        selected = onlyProvider == null,
+                        onClick = { onlyProvider = null },
+                        label = { Text("All (${pickerModels.size})") }
                     )
+                }
+                items(AiProvider.entries) { provider ->
+                    val count = pickerModels.count { it.provider == provider }
+                    if (count > 0) {
+                        FilterChip(
+                            selected = onlyProvider == provider,
+                            onClick = { onlyProvider = if (onlyProvider == provider) null else provider },
+                            label = { Text("${provider.badge} ($count)") }
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1638,102 +1829,120 @@ private fun ModelPickerSheet(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Codex / Claude / OpenCode quick section
-                if (codexModels.isNotEmpty() || codexModel.isNotBlank() ||
-                    claudeModels.isNotEmpty() || claudeModel.isNotBlank() ||
-                    openCodeModels.isNotEmpty() || openCodeModel.isNotBlank()
-                ) {
-                    item {
-                        Text(
-                            text = "Multi-Agent Harnesses (Codex / Claude / OpenCode)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = pColors.accentAlt,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    if (codexModel.isNotBlank()) {
-                        item {
-                            val isAct = activeProvider == AiProvider.CODEX
-                            FilterChip(
-                                selected = isAct,
-                                onClick = { onSelectCodex(codexModel) },
-                                label = { Text("Codex: $codexModel") },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                    if (claudeModel.isNotBlank()) {
-                        item {
-                            val isAct = activeProvider == AiProvider.CLAUDE
-                            FilterChip(
-                                selected = isAct,
-                                onClick = { onSelectClaude(claudeModel) },
-                                label = { Text("Claude: $claudeModel") },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                    if (openCodeModel.isNotBlank()) {
-                        item {
-                            val isAct = activeProvider == AiProvider.OPENCODE
-                            FilterChip(
-                                selected = isAct,
-                                onClick = { onSelectOpenCode(openCodeModel) },
-                                label = { Text("OpenCode / DeepSeek: $openCodeModel") },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    Text(
-                        text = "Offline Local Models (Hugging Face GGUF)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = pColors.success,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
                 if (localModels.isEmpty()) {
-                    item {
+                    item(key = "download_local") {
                         OutlinedButton(onClick = onGoToModels, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.Download, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Download or Import Local GGUF Model")
+                            Text("Download or import an offline GGUF model")
                         }
                     }
-                } else {
-                    items(localModels, key = { "sheet_local_${it.modelId}" }) { model ->
-                        val isActive = activeProvider == AiProvider.LOCAL && activeLocalModel?.modelId == model.modelId
+                }
+                if (settings.geminiApiKeys.isNotEmpty() && geminiModels.isEmpty()) {
+                    item(key = "fetch_gemini") {
+                        OutlinedButton(onClick = onRefreshGemini, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Refresh, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Load every Gemini model from your API key")
+                        }
+                    }
+                }
+                settings.customProviders.filter { it.models.isEmpty() && it.baseUrl.isNotBlank() }.forEach { cp ->
+                    item(key = "fetch_custom_${cp.id}") {
+                        OutlinedButton(onClick = { onRefreshCustom(cp.id) }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Refresh, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Load models from ${cp.name}")
+                        }
+                    }
+                }
+                if (settings.customProviders.isEmpty()) {
+                    item(key = "add_custom") {
+                        OutlinedButton(onClick = onGoToSettings, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add a custom provider (OpenRouter, Groq, Ollama…)")
+                        }
+                    }
+                }
+
+                AiProvider.entries.forEach { provider ->
+                    val group = filtered.filter { it.provider == provider }
+                    if (group.isEmpty()) return@forEach
+                    item(key = "header_${provider.name}") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when (provider) {
+                                    AiProvider.LOCAL -> "Offline GGUF"
+                                    AiProvider.CUSTOM -> "Custom Providers"
+                                    else -> provider.displayName
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = when (provider) {
+                                    AiProvider.LOCAL -> pColors.success
+                                    AiProvider.GEMINI -> pColors.info
+                                    AiProvider.CUSTOM -> pColors.accentAlt
+                                    else -> pColors.textSecondary
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            when (provider) {
+                                AiProvider.GEMINI -> TextButton(onClick = onRefreshGemini) { Text("Refresh") }
+                                AiProvider.CODEX -> TextButton(onClick = onRefreshCodex) { Text("Refresh") }
+                                AiProvider.CLAUDE -> TextButton(onClick = onRefreshClaude) { Text("Refresh") }
+                                AiProvider.OPENCODE -> TextButton(onClick = onRefreshOpenCode) { Text("Refresh") }
+                                AiProvider.CUSTOM -> {
+                                    TextButton(onClick = {
+                                        group.map { it.providerKey }.distinct().forEach(onRefreshCustom)
+                                    }) { Text("Refresh") }
+                                }
+                                else -> {}
+                            }
+                        }
+                    }
+                    items(group, key = { "${provider.name}_${it.providerKey}_${it.modelId}" }) { entry ->
                         Card(
-                            onClick = { onSelectLocal(model) },
+                            onClick = entry.onPick,
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isActive) pColors.primary.copy(alpha = 0.16f) else pColors.background
+                                containerColor = if (entry.active) {
+                                    pColors.primary.copy(alpha = 0.16f)
+                                } else Color.Transparent
                             ),
-                            border = BorderStroke(1.dp, if (isActive) pColors.primary else pColors.border),
-                            modifier = Modifier.fillMaxWidth()
+                            border = BorderStroke(1.dp, if (entry.active) pColors.primary else pColors.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(pColors, RoundedCornerShape(16.dp))
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = model.displayName,
+                                        text = entry.title,
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${model.quantization} • ${HfModelUtils.formatBytes(model.sizeBytes)}",
+                                        text = entry.subtitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = pColors.textSecondary
+                                        color = pColors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (isActive) {
+                                if (entry.active) {
                                     Icon(Icons.Default.CheckCircle, "Active", tint = pColors.primary)
                                 }
                             }
@@ -1741,147 +1950,31 @@ private fun ModelPickerSheet(
                     }
                 }
 
-                item {
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                if (filtered.isEmpty()) {
+                    item(key = "empty_models") {
                         Text(
-                            text = "Cloud Models (Google AI Studio / Gemini)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = pColors.info,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "No models match. Add a provider in Settings → Providers, or clear the search.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = pColors.textSecondary,
+                            modifier = Modifier.padding(vertical = 12.dp)
                         )
-                        if (hasGeminiKeys) {
-                            TextButton(onClick = onRefreshGemini) {
-                                Text("Refresh", maxLines = 1)
-                            }
-                        }
-                    }
-                }
-
-                if (!hasGeminiKeys) {
-                    item {
-                        OutlinedButton(onClick = onGoToSettings, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Key, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Add Free Google Gemini API Key")
-                        }
-                    }
-                } else if (geminiModels.isEmpty()) {
-                    item {
-                        OutlinedButton(onClick = onRefreshGemini, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Refresh, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Load Models from Your API Key")
-                        }
-                    }
-                } else {
-                    item {
-                        OutlinedTextField(
-                            value = filterQuery,
-                            onValueChange = { filterQuery = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("Filter Gemini models…") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            item {
-                                FilterChip(
-                                    selected = selectedCategory == null,
-                                    onClick = { selectedCategory = null },
-                                    label = { Text("All (${geminiModels.size})") }
-                                )
-                            }
-                            items(GeminiCapability.entries) { cap ->
-                                val count = geminiModels.count { it.capability == cap }
-                                if (count > 0) {
-                                    FilterChip(
-                                        selected = selectedCategory == cap,
-                                        onClick = {
-                                            selectedCategory = if (selectedCategory == cap) null else cap
-                                        },
-                                        label = { Text("${cap.badge} ($count)") }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    val filtered = geminiModels.filter { m ->
-                        val catOk = selectedCategory == null || m.capability == selectedCategory
-                        val qOk = filterQuery.isBlank() ||
-                            m.displayName.contains(filterQuery, true) ||
-                            m.id.contains(filterQuery, true)
-                        catOk && qOk
-                    }
-
-                    items(filtered, key = { "sheet_gem_${it.id}" }) { gModel ->
-                        val isActive = usingGemini && activeGeminiModel == gModel.id
-                        Card(
-                            onClick = { onSelectGemini(gModel.id) },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isActive) pColors.info.copy(alpha = 0.16f) else pColors.background
-                            ),
-                            border = BorderStroke(1.dp, if (isActive) pColors.info else pColors.border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = gModel.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Surface(
-                                            color = pColors.primary.copy(alpha = 0.16f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = gModel.capability.badge,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = pColors.primary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = gModel.id,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = pColors.textSecondary
-                                    )
-                                }
-                                if (isActive) {
-                                    Icon(Icons.Default.CheckCircle, "Active", tint = pColors.info)
-                                }
-                            }
-                        }
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
+
+private data class AvailableModel(
+    val provider: AiProvider,
+    val providerKey: String,
+    val modelId: String,
+    val title: String,
+    val subtitle: String,
+    val active: Boolean,
+    val onPick: () -> Unit
+)
 
 @Composable
 private fun EmptyChatView(
@@ -1941,7 +2034,7 @@ private fun EmptyChatView(
                 isCloud -> "Connected to ${activeCloudModelName.ifBlank { activeProvider.displayName }}. Switch back to Local Offline anytime!"
                 activeModel != null -> "Running ${activeModel.displayName} locally on your phone. Zero internet or API fees required."
                 localModelsCount > 0 -> "You have $localModelsCount offline model(s). Select one or connect Cloud Harnesses."
-                else -> "Download or import a Hugging Face GGUF model to run 100% offline, or plug in Gemini, Codex, Claude, or DeepSeek."
+                else -> "Download or import a Hugging Face GGUF model to run 100% offline, or plug in Gemini, Codex, Claude, DeepSeek or any custom provider."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = pColors.textSecondary
@@ -1969,7 +2062,7 @@ private fun EmptyChatView(
                 Icon(Icons.Default.Key, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (activeProvider == AiProvider.LOCAL) "Configure Gemini / Codex / Claude"
+                    if (activeProvider == AiProvider.LOCAL) "Configure Gemini / Codex / Claude / Custom"
                     else "Sign in / Configure ${activeProvider.displayName}"
                 )
             }
