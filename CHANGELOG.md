@@ -15,6 +15,13 @@
 - **OAuth reliability fixes**: Additional edge case handling for OpenCode and other providers
 - **Bridge stability**: Improved AntiGravity hub protobuf handling and session persistence
 
+## v1.7.1-beta
+- **Minor version bump**: Updated build system with latest fixes
+- **Hub protobuf improvements**: Better StartCascade/SendUserCascadeMessage handling
+- **OAuth reliability**: Additional edge case handling for OpenCode provider
+- **CLI install reliability**: Enhanced AntiGravity CLI installation detection
+- **Bridge stability fixes**: Session persistence and crash prevention
+
 ## v1.6.0
 - **Harness chats that actually work, on the real protocol**:
   - **AntiGravity (`agy`)**: PocketHF now speaks the hub's own protocol — `StartCascade` / `SendUserCascadeMessage` over Connect protobuf with the bridge's framed security header, then reads steps through the bridge's `/api/agy/step` and streams them into the chat. The old JSON calls could never answer (the hub is protobuf only).
