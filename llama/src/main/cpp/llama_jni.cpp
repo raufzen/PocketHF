@@ -160,6 +160,10 @@ JNIEXPORT void JNICALL
 Java_com_localhf_llama_internal_LlamaEngineImpl_nativeInit(JNIEnv *env, jobject /*unused*/, jstring nativeLibDir) {
     llama_log_set(llama_android_log_callback, nullptr);
     const auto *path_to_backend = env->GetStringUTFChars(nativeLibDir, nullptr);
+    if (!path_to_backend) {
+        LOGe("GetStringUTFChars failed for nativeLibDir");
+        return;
+    }
     LOGi("Loading GGML backends from %s", path_to_backend);
     ggml_backend_load_all_from_path(path_to_backend);
     env->ReleaseStringUTFChars(nativeLibDir, path_to_backend);
@@ -185,6 +189,10 @@ Java_com_localhf_llama_internal_LlamaEngineImpl_nativeLoadModel(JNIEnv *env, job
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0; // Keep weights on CPU/NEON mmap to prevent mobile GPU driver OOM crashes
     const auto *model_path = env->GetStringUTFChars(jmodel_path, nullptr);
+    if (!model_path) {
+        LOGe("GetStringUTFChars failed for jmodel_path");
+        return 1;
+    }
     LOGi("Loading GGUF model (mmap=true, ngl=0): %s", model_path);
     auto *model = llama_model_load_from_file(model_path, model_params);
     env->ReleaseStringUTFChars(jmodel_path, model_path);
@@ -428,7 +436,38 @@ Java_com_localhf_llama_internal_LlamaEngineImpl_nativeGenerateNextToken(
     g_cached_token_chars += new_token_chars;
 
     if (is_valid_utf8(g_cached_token_chars.c_str())) {
-        jstring result = env->NewStringUTF(g_cached_token_chars.c_str());
+        // Convert standard UTF-8 to UTF-16 so 4-byte emojis (> U+FFFF) don't crash ART's NewStringUTF
+        std::vector<jchar> utf16;
+        const auto *s = reinterpret_cast<const unsigned char *>(g_cached_token_chars.data());
+        const size_t len = g_cached_token_chars.size();
+        utf16.reserve(len);
+        size_t i = 0;
+        while (i < len) {
+            uint32_t cp = 0;
+            if ((s[i] & 0x80) == 0) {
+                cp = s[i++];
+            } else if ((s[i] & 0xE0) == 0xC0 && i + 1 < len) {
+                cp = ((s[i] & 0x1F) << 6) | (s[i + 1] & 0x3F);
+                i += 2;
+            } else if ((s[i] & 0xF0) == 0xE0 && i + 2 < len) {
+                cp = ((s[i] & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
+                i += 3;
+            } else if ((s[i] & 0xF8) == 0xF0 && i + 3 < len) {
+                cp = ((s[i] & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
+                i += 4;
+            } else {
+                cp = 0xFFFD;
+                ++i;
+            }
+            if (cp <= 0xFFFF) {
+                utf16.push_back(static_cast<jchar>(cp));
+            } else {
+                cp -= 0x10000;
+                utf16.push_back(static_cast<jchar>(0xD800 | (cp >> 10)));
+                utf16.push_back(static_cast<jchar>(0xDC00 | (cp & 0x3FF)));
+            }
+        }
+        jstring result = env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
         g_assistant_ss << g_cached_token_chars;
         g_cached_token_chars.clear();
         return result;

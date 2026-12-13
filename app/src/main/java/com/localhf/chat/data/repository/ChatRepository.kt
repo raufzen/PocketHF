@@ -619,7 +619,9 @@ class ChatRepository(
         } catch (e: CancellationException) {
             agentToolExecutor.resetSessionApprovals()
             val partial = sb.toString().trimEnd().ifEmpty { "(Stopped)" }
-            messageDao.updateOutput(assistantMsgId, partial)
+            withContext(NonCancellable) {
+                messageDao.updateOutput(assistantMsgId, partial)
+            }
             throw e
         } catch (t: Throwable) {
             agentToolExecutor.resetSessionApprovals()
@@ -792,7 +794,15 @@ class ChatRepository(
         messageDao.deleteById(lastAssistant.id)
         messageDao.deleteById(lastUser.id)
         syncedConversationId = null
-        sendMessageAndStream(conversationId, lastUser.content)
+        try {
+            sendMessageAndStream(conversationId, lastUser.content)
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                messageDao.insert(lastUser.copy(id = 0))
+                messageDao.insert(lastAssistant.copy(id = 0))
+            }
+            throw t
+        }
     }
 
     suspend fun forkConversation(sourceConversationId: Long, upToMessageId: Long? = null): Long {
@@ -822,9 +832,17 @@ class ChatRepository(
         val clean = newContent.trim()
         if (clean.isEmpty()) return
         val all = messageDao.getByConversation(conversationId)
-        all.filter { it.id >= userMessageId }.forEach { messageDao.deleteById(it.id) }
+        val toDelete = all.filter { it.id >= userMessageId }
+        toDelete.forEach { messageDao.deleteById(it.id) }
         syncedConversationId = null
-        sendMessageAndStream(conversationId, clean)
+        try {
+            sendMessageAndStream(conversationId, clean)
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                toDelete.forEach { messageDao.insert(it.copy(id = 0)) }
+            }
+            throw t
+        }
     }
 
     suspend fun importExternalGguf(uri: Uri) = downloadManager.importLocalGguf(uri)

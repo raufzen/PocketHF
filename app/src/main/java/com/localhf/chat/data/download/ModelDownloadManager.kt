@@ -206,13 +206,13 @@ class ModelDownloadManager(
     }
 
     fun pauseDownload(modelId: String) {
-        activeCalls[modelId]?.cancel()
-        activeJobs[modelId]?.cancel()
-        activeJobs.remove(modelId)
         _downloads.update { current ->
             val prev = current[modelId] ?: return@update current
             current + (modelId to prev.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L))
         }
+        activeCalls[modelId]?.cancel()
+        activeJobs[modelId]?.cancel()
+        activeJobs.remove(modelId)
     }
 
     fun cancelDownload(modelId: String) {
